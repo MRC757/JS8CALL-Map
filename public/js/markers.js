@@ -1,11 +1,12 @@
-// Station markers: SNR colour, age fading, "hears you" ring, and fanning out
-// of stations that share a grid square.
+// Station markers: SNR colour, age fading, "hears you" and JS8Stat rings, and
+// fanning out of stations that share a grid square.
 
 import { map } from './map.js';
 import { state, stationData, isHomeCall, currentHeardMe } from './state.js';
 import { snrClass, escHtml, ageOpacity } from './util.js';
 import { selectStation } from './selection.js';
 import { handleMeasureClick } from './measure.js';
+import { on, sentFormatted } from './js8stat.js';
 
 const { gridToLatLon, spreadOffsets } = globalThis.Grid;
 
@@ -24,6 +25,7 @@ function markerIcon(station) {
   const cls    = ['station-marker', isHome ? 'my-station' : snrClass(station.snr)];
   if (station.callsign === state.selectedCall)  cls.push('selected');
   if (!isHome && currentHeardMe(station))       cls.push('hears-me');
+  if (!isHome && sentFormatted(station.callsign)) cls.push('js8stat-sender');
   const [dx, dy] = markerOffsets.get(station.callsign) || [0, 0];
   return L.divIcon({
     className: '',
@@ -108,10 +110,12 @@ export function refreshMarker(cs, station = stationData.get(cs)) {
   marker.setOpacity(markerOpacity(station));
 }
 
-/** Re-apply age fading (and expire stale "hears you" rings) on every marker. */
+/** Re-apply age fading (and expire stale rings) on every marker. */
 export function refreshAllMarkers() {
   for (const cs of stationMarkers.keys()) refreshMarker(cs);
 }
+
+for (const event of ['reset', 'record', 'remove']) on(event, refreshAllMarkers);
 
 /** Re-layout the fan-out group a station belongs to (e.g. after home changes). */
 export function relayoutFor(cs) {

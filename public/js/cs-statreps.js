@@ -206,7 +206,7 @@ export function openDetail(id) {
     ['ID', r.srId || '—'],
     ['Source', srcTip],
   ];
-  const canAck = !isMe(r.from) && r.source === 'rf' && r.srId;
+  const canAck = !isMe(r.from) && r.from !== 'UNKNOWN' && r.source === 'rf' && r.srId;
   const blocker = transmitBlocker();
   const dlg = openDialog({
     title: `${isIncident(r) ? `Incident (${INCIDENT_TYPES[r.type]})` : 'Status Report'} — ${r.from}`,

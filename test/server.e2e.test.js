@@ -45,7 +45,9 @@ function fakeJS8(port) {
        1500: { DIAL: 7078000, OFFSET: 1500, SNR: -8, TEXT: 'KN4CRD: @ALLCALL CQ CQ ♢', UTC: t0 } } }),
   };
 
+  let connections = 0;
   const server = net.createServer(sock => {
+    connections++;
     listeners.add(sock);
     sock.on('close', () => listeners.delete(sock));
     sock.on('error', () => {});
@@ -53,7 +55,6 @@ function fakeJS8(port) {
       params: { FROM: 'K1ABC', TEXT: 'K1ABC: NOISE', UTC: Date.now(), _ID: -1 } }) + '\n');
     let buf = '';
     sock.on('data', d => {
-      listeners.delete(sock);   // writers are query connections, not the event listener
       buf += d;
       for (const line of buf.split('\n').slice(0, -1)) {
         const q = JSON.parse(line);
@@ -68,6 +69,7 @@ function fakeJS8(port) {
 
   return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({
     server, queries, sent,
+    get connections() { return connections; },
     emit: obj => { for (const s of listeners) s.write(JSON.stringify(obj) + '\n'); },
     close: () => new Promise(r => { for (const s of listeners) s.destroy(); server.close(r); }),
   })));
@@ -311,6 +313,12 @@ test('server end-to-end against a fake JS8CALL', async (t) => {
     assert.equal(del.ok, true);
     await c.until(m => m.type === 'CS_REMOVE' && m.id === saved.record.id);
     c.ws.close();
+  });
+
+  await t.test('events, polls and transmissions all share one JS8CALL connection', () => {
+    // JS8CALL 3.0.3 can crash when connections are opened and closed for each query
+    assert.ok(js8.queries.length > 20, `${js8.queries.length} commands sent`);
+    assert.equal(js8.connections, 1);
   });
 
   await t.test('--record captured events and query replies that replay cleanly', async () => {

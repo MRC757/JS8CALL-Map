@@ -6,25 +6,16 @@ import { state } from './state.js';
 import { escHtml } from './util.js';
 import {
   STATUS_FIELDS, STATUS_LABELS, SCOPES, INCIDENT_TYPES, ALERT_COLORS, SPEEDS, LIMITS,
-  settings, saveSettings, knownGroups, groupList, timeId, transmitBlocker,
+  settings, saveSettings, groupList, timeId, transmitBlocker,
   openDialog, request, confirmAndSend, toast, fmtAirtime, LONG_AIRTIME_S,
 } from './js8stat.js';
+import { targetField, wireTarget } from './cs-target.js';
 
 const opts = (pairs, selected = '') =>
   pairs.map(([v, l]) => `<option value="${escHtml(v)}"${String(v) === String(selected) ? ' selected' : ''}>${escHtml(l)}</option>`).join('');
 
 function defaultTarget() {
   return settings.lastTarget || groupList()[0] || '';
-}
-
-/** Group/callsign input with known groups as suggestions. */
-function targetField(value = defaultTarget()) {
-  return `
-    <label class="cs-field"><span>To (group or callsign)</span>
-      <input name="target" list="cs-group-list" value="${escHtml(value)}" placeholder="@GROUP or CALLSIGN"
-             autocomplete="off" spellcheck="false" maxlength="13" class="cs-upper">
-      <datalist id="cs-group-list">${knownGroups().map(g => `<option value="${escHtml(g)}">`).join('')}</datalist>
-    </label>`;
 }
 
 function speedField() {
@@ -61,7 +52,10 @@ function formButtons(form, collect, afterSave) {
 }
 
 function remember(data) {
-  saveSettings({ lastTarget: data.target || settings.lastTarget, speed: data.speed ?? settings.speed });
+  const target = data.target.trim().toUpperCase();
+  const valid = /^@[A-Z0-9]{2,12}$/.test(target) || looksLikeCall(target);
+  const recentTargets = valid ? [target, ...settings.recentTargets.filter(t => t !== target)].slice(0, 10) : settings.recentTargets;
+  saveSettings({ recentTargets, lastTarget: data.target || settings.lastTarget, speed: data.speed ?? settings.speed });
 }
 
 const val = (root, name) => root.querySelector(`[name="${name}"]`)?.value ?? '';
@@ -84,7 +78,7 @@ export function openStatRepForm(prefill = {}) {
     width: 720,
     body: `
       <div class="cs-form-row">
-        ${targetField(prefill.target)}
+        ${targetField(prefill.target ?? defaultTarget())}
         <label class="cs-field"><span>From</span><input value="${escHtml(me.callsign || '—')}" readonly></label>
         <label class="cs-field"><span>Grid</span><input name="grid" value="${escHtml(prefill.grid || me.grid || '')}"
                maxlength="8" class="cs-upper" spellcheck="false"></label>
@@ -105,6 +99,7 @@ export function openStatRepForm(prefill = {}) {
     buttons: formButtons('statrep', () => collect(), null),
   });
   const root = dlg.body;
+  wireTarget(root);
   liveAirtime(dlg, 'statrep', () => collect(true));
   const selects = [...root.querySelectorAll('.cs-status-select')];
   const mapSel = root.querySelector('[data-field="map"]');
@@ -159,7 +154,7 @@ export function openAlertForm(prefill = {}) {
     width: 560,
     body: `
       <div class="cs-form-row">
-        ${targetField(prefill.target)}
+        ${targetField(prefill.target ?? defaultTarget())}
         <label class="cs-field"><span>Colour</span>
           <select name="color" class="cs-alert-color">${opts(Object.entries(ALERT_COLORS).map(([v, [n]]) => [v, n]), prefill.color || '1')}</select>
         </label>
@@ -172,6 +167,7 @@ export function openAlertForm(prefill = {}) {
     buttons: formButtons('alert', () => collect(), null),
   });
   const root = dlg.body;
+  wireTarget(root);
   liveAirtime(dlg, 'alert', () => collect(true));
   const colorSel = root.querySelector('[name="color"]');
   const paint = () => { colorSel.dataset.value = colorSel.value; };
@@ -197,7 +193,7 @@ export function openMessageForm(prefill = {}) {
     title: prefill.replaceId ? `Group Message — draft ${msgId}` : 'Group Message',
     width: 560,
     body: `
-      <div class="cs-form-row">${targetField(prefill.target)}${speedField()}</div>
+      <div class="cs-form-row">${targetField(prefill.target ?? defaultTarget())}${speedField()}</div>
       <div class="cs-route" hidden>
         <label class="cs-field cs-field-wide"><span>Route</span>
           <select name="relay"><option value="">Direct</option>${prefill.relay
@@ -209,6 +205,7 @@ export function openMessageForm(prefill = {}) {
     buttons: formButtons('message', () => collect(), null),
   });
   const root = dlg.body;
+  wireTarget(root);
   liveAirtime(dlg, 'message', () => collect(true));
   routePicker(root, prefill.relay);
   counter(root.querySelector('[name="text"]'), LIMITS.message, root.querySelector('.cs-counter'));
@@ -231,7 +228,7 @@ export function openIncidentForm(prefill = {}) {
     width: 600,
     body: `
       <div class="cs-form-row">
-        ${targetField(prefill.target)}
+        ${targetField(prefill.target ?? defaultTarget())}
         <label class="cs-field"><span>Type</span>
           <select name="type" class="cs-incident-type">${opts(Object.entries(INCIDENT_TYPES), prefill.type || '6')}</select></label>
         <label class="cs-field"><span>Grid</span><input name="grid" value="${escHtml(prefill.grid || state.myStation.grid || '')}"
@@ -245,6 +242,7 @@ export function openIncidentForm(prefill = {}) {
     buttons: formButtons('incident', () => collect(), null),
   });
   const root = dlg.body;
+  wireTarget(root);
   liveAirtime(dlg, 'incident', () => collect(true));
   const typeSel = root.querySelector('[name="type"]');
   const paint = () => { typeSel.dataset.value = typeSel.value; };

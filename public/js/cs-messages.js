@@ -75,8 +75,8 @@ function openMessage(id) {
         <div><span>Source</span><b>${escHtml(srcTip)}${r.rfi === 1 ? ' · request for information' : r.rfi === 2 ? ' · reply' : ''}</b></div>
       </div>
       <div class="cs-remarks-box">${lines(r.text).map(escHtml).join('<br>')}</div>
-      ${r.source === 'sent' ? deliveryHtml(r) + (r.ackExpected ? ''
-        : '<div class="cs-hint">Group messages are not acknowledged on the air.</div>') : ''}`,
+      ${r.source === 'sent' ? deliveryHtml(r) + (r.ackExpected || r.acks?.length ? ''
+        : '<div class="cs-hint">Stations in the group may acknowledge this, but are not required to.</div>') : ''}`,
     buttons: [
       { label: 'Close', color: 'gray' },
       { label: 'Delete', color: 'red', action: async () => {

@@ -73,6 +73,32 @@ test('JS8CALL\'s ACK reply credits the latest message we sent to that station', 
   assert.deepEqual(records.records.get(second.id).acks, []);
 });
 
+test('stations in a group can ACK a group message; each is credited once', async () => {
+  const { cs, records, heard, tick } = service();
+  const send = async (text, msgId) =>
+    (await cs.submit({ action: 'send', form: 'message', data: { target: '@SITREP', text, msgId } })).record;
+  const acks = r => records.records.get(r.id).acks;
+  const first = await send('rcvd', 'V00');
+  tick(MIN);
+  for (const call of ['KE8SNO', 'KE8UNW', 'KQ4DNM', 'KI4HDU']) {
+    heard(call, `${call}: W1AW ACK`, { kind: 'activity' });
+    heard(call, 'W1AW ACK \u2662');
+  }
+  heard('W4CAT', 'KN4AM ACK');                 // for someone else
+  heard('K4ABC', 'W1AW> ACK *DE* N0DDK');      // for a relayed message, not a group one
+  assert.deepEqual(acks(first), ['KE8SNO', 'KE8UNW', 'KQ4DNM', 'KI4HDU']);
+
+  // A repeat of an earlier ACK (from a poll) is not credited to a newer message
+  const ackTime = T0 + MIN;
+  tick(20_000);
+  const second = await send('net at 9', 'V01');
+  heard('KE8SNO', 'W1AW ACK', { utc: ackTime });
+  assert.deepEqual(acks(second), []);
+  tick(MIN);
+  heard('KE8SNO', 'W1AW ACK');
+  assert.deepEqual(acks(second), ['KE8SNO']);
+});
+
 test('a relayed message is acknowledged through the relay', async () => {
   const { cs, records, heard, tick } = service();
   const { record, text } = await cs.submit({ action: 'send', form: 'message',

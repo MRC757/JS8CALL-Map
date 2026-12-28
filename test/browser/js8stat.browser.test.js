@@ -34,10 +34,15 @@ test('JS8Stat view in a real browser', {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'js8map-csb-'));
   t.after(async () => { await sleep(300); try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* temp */ } });
 
+  const iniDir = process.platform === 'win32' ? path.join(dataDir, 'JS8Call') : dataDir;
+  fs.mkdirSync(iniDir, { recursive: true });
+  fs.writeFileSync(path.join(iniDir, 'JS8Call.ini'), '[Configuration]\nMyGroups=@@AMRRON, @@TACDA\n');
+
   const webPort = await freePort();
   const server  = spawn(process.execPath,
     ['server.js', '--no-open', '--port', String(webPort), '--js8-port', String(js8.port), '--poll-seconds', '2', '--data-dir', dataDir],
-    { cwd: ROOT, stdio: 'ignore' });
+    // JS8CALL's settings file (its groups) comes from the test, not from this PC
+    { cwd: ROOT, stdio: 'ignore', env: { ...process.env, LOCALAPPDATA: dataDir, XDG_CONFIG_HOME: dataDir } });
   t.after(() => { server.kill(); });
 
   const page = await launchPage(BROWSER);
@@ -90,6 +95,24 @@ test('JS8Stat view in a real browser', {
     assert.equal(await ev(`document.querySelector('path.cs-statrep-dot').getAttribute('fill')`), '#CC2020');
     // A station heard without a grid takes the one from its report, so it gets a station pin too
     await page.waitFor(`document.querySelector('.station-item[data-callsign="KN4CRD"] .station-grid')?.textContent === 'EM73TU'`);
+  });
+
+  await t.test('stations sending formatted messages get a ring; plain traffic does not', async () => {
+    const ringed = cs => `document.querySelector('.station-marker[title="${cs}"]')?.classList.contains('js8stat-sender')`;
+    await page.waitFor(ringed('KN4CRD'));
+    directed('KE8UNW', '@SITREP', '@SITREP GRID FM19 ♢');
+    directed('K9CHT', '@SITREP', '@SITREP GRID EN52 ♢');
+    await page.waitFor(`${ringed('KE8UNW')} === false && ${ringed('K9CHT')} === false`);
+    // Injected in the browser so the record counts checked elsewhere stay the same
+    const inject = (id, from, text) => ev(`js8map.handleServerMsg(${JSON.stringify({ type: 'CS_RECORD',
+      record: { id, kind: 'message', from, target: '@SITREP', msgId: '', text, utc: at, source: 'rf' } })})`);
+    await inject(9001, 'K9CHT', 'GOOD MORNING ALL STATIONS');
+    await inject(9002, 'KE8UNW', 'F!104 100 ST[WV]');
+    assert.equal(await ev(ringed('KE8UNW')), true);
+    assert.equal(await ev(ringed('K9CHT')), false);
+    if (process.env.SCREENSHOT_DIR) await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'rings.png'));
+    for (const id of [9001, 9002]) await ev(`js8map.handleServerMsg({ type: 'CS_REMOVE', id: ${id} })`);
+    assert.equal(await ev(ringed('KE8UNW')), false);
   });
 
   await t.test('detail window shows all twelve conditions', async () => {
@@ -224,6 +247,42 @@ test('JS8Stat view in a real browser', {
     await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
   });
 
+  await t.test('the To field drops down recent targets, JS8CALL groups and stations heard', {
+    skip: process.platform === 'darwin' && 'JS8CALL settings folder cannot be redirected' }, async () => {
+    const input = `document.querySelector('.cs-dialog [name="target"]')`;
+    const calls = `[...document.querySelectorAll('.cs-combo-list:not([hidden]) [role="option"]')].map(o => o.dataset.call)`;
+    const key = k => ev(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true, cancelable: true }))`);
+    await menu('Transmit', '[data-action="statrep"]');
+    await page.waitFor(input);
+    assert.deepEqual(await ev(calls), [], 'closed until asked for');
+    await ev(`${input}.value = '@AMRRON'`);
+    await click('.cs-dialog .cs-combo-btn');
+    await page.waitFor(`${calls}.includes('@TACDA')`);      // only in JS8CALL's settings; not filtered by the filled-in value
+    const all = await ev(calls);
+    assert.equal(all[0], '@AMRRON', 'recently used first');
+    assert.ok(all.includes('KN4CRD'), 'stations heard');
+    assert.ok(!all.includes('W1AW'), 'not ourselves');
+    assert.equal(new Set(all).size, all.length, 'nothing listed twice');
+    if (process.env.SCREENSHOT_DIR) await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'target.png'));
+
+    await key('Escape');
+    assert.deepEqual(await ev(calls), []);
+    assert.ok(await ev(`!!${input}`), 'Escape closes the list, not the form');
+
+    await ev(`(() => { const i = ${input}; i.value = 'tac'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    assert.deepEqual(await ev(calls), ['@TACDA'], 'typing narrows the list');
+    await key('ArrowDown');
+    await key('Enter');
+    assert.equal(await ev(`${input}.value`), '@TACDA');
+    assert.deepEqual(await ev(calls), []);
+
+    await ev(`${input}.click()`);
+    await ev(`document.querySelector('.cs-combo-list [data-call="KN4CRD"]').click()`);
+    assert.equal(await ev(`${input}.value`), 'KN4CRD');
+    await key('Escape');
+    assert.equal(await ev(`!!${input}`), false, 'with the list closed, Escape closes the form');
+  });
+
   // ─── Getting traffic through: delivery, airtime, relays, roster, clock, groups ───
 
   const txCount = () => js8.sent.filter(q => q.type === 'TX.SEND_MESSAGE').length;
@@ -250,6 +309,18 @@ test('JS8Stat view in a real browser', {
     await page.waitFor(`${cell}?.classList.contains('cs-dlv-acked')`);
     assert.equal(await ev(`${cell}.textContent`), '✓1');
     await ev(`js8map.handleServerMsg({ type: 'CS_REMOVE', id: 9001 })`);
+  });
+
+  await t.test('a group message shows who ACKed it, and is not marked as waiting before that', async () => {
+    const rec = { id: 9003, kind: 'message', from: 'W1AW', target: '@SITREP', msgId: 'V00', text: 'RCVD', utc: Date.now() - 3600_000,
+      freq: 7078000, source: 'sent', ackExpected: false, acks: [] };
+    const cell = `document.querySelector('#cs-message-table tr[data-id="9003"] td.cs-dlv')`;
+    await ev(`js8map.handleServerMsg(${JSON.stringify({ type: 'CS_RECORD', record: rec })})`);
+    await page.waitFor(cell);
+    assert.equal(await ev(`${cell}.textContent`), '');
+    await ev(`js8map.handleServerMsg(${JSON.stringify({ type: 'CS_UPDATE', record: { ...rec, acks: ['KE8SNO', 'KE8UNW'] } })})`);
+    await page.waitFor(`${cell}?.textContent === '✓2'`);
+    await ev(`js8map.handleServerMsg({ type: 'CS_REMOVE', id: 9003 })`);
   });
 
   await t.test('resend shows the same text and airtime, asks, then sends it unchanged', async () => {

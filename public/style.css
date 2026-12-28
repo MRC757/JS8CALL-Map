@@ -697,6 +697,16 @@ body {
 .station-marker.hears-me.selected {
   box-shadow: 0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent), 0 0 8px rgba(255,255,255,0.45);
 }
+/* Sent a JS8Stat-formatted message: magenta ring, outside any "hears you" ring */
+.station-marker.js8stat-sender::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  border: 3px solid #e6007e;
+  pointer-events: none;
+}
+.station-marker.js8stat-sender.hears-me::after { inset: -10px; }
 .station-hears:empty { display: none; }
 .hears-badge {
   display: inline-block;

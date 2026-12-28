@@ -88,6 +88,7 @@ const DEFAULT_SETTINGS = {
   sounds:     false,
   speed:      '',
   lastTarget: '',
+  recentTargets: [],   // groups and callsigns sent to, newest first
   topH:       230,     // StatRep panel height, px
   sideW:      480,     // messages/feed column width, px
   feedFrac:   0.5,     // share of the column given to the live feed
@@ -150,6 +151,30 @@ export function passesFilter(rec, now = Date.now()) {
 
 export const recordsOf = (...kinds) =>
   [...cs.records.values()].filter(r => kinds.includes(r.kind) && passesFilter(r)).sort((a, b) => b.utc - a.utc);
+
+/**
+ * Was this record transmitted in a JS8Stat format? Plain group chat is also
+ * kept as a 'message' record, but has neither an ID nor an F! form code.
+ */
+export function isFormatted(rec) {
+  if (rec.source === 'saved') return false;   // never went on the air
+  return rec.kind !== 'message' || !!rec.msgId || /\bF!\d{3}\b/i.test(rec.text || '');
+}
+
+let formattedAt = null;   // base callsign → time of its newest formatted record; null = rebuild
+for (const event of ['reset', 'record', 'remove']) on(event, () => { formattedAt = null; });
+
+/** Has this station sent a JS8Stat-formatted message within the station expiry time? */
+export function sentFormatted(call, now = Date.now()) {
+  if (!formattedAt) {
+    formattedAt = new Map();
+    for (const r of cs.records.values()) {
+      const key = baseCall(r.from);
+      if (isFormatted(r) && r.utc > (formattedAt.get(key) || 0)) formattedAt.set(key, r.utc);
+    }
+  }
+  return now - (formattedAt.get(baseCall(call)) || 0) < state.ttlMs;
+}
 
 /** Can this browser transmit right now? Returns '' if so, otherwise the reason. */
 export function transmitBlocker() {
@@ -404,11 +429,13 @@ function expectsAck(rec) {
 /**
  * Delivery state of one of our transmitted records:
  *   { state: 'acked', calls } · { state: 'waiting', minutes } · { state: 'overdue', minutes }
- * or null when no acknowledgement is expected (group messages, alerts, heard traffic).
+ * or null when there is nothing to show (alerts, heard traffic, and group messages
+ * nobody has acknowledged: those ACKs are optional, so they are never overdue).
  */
 export function deliveryState(rec, now = Date.now()) {
-  if (!rec || rec.source !== 'sent' || !expectsAck(rec)) return null;
+  if (!rec || rec.source !== 'sent') return null;
   if (rec.acks?.length) return { state: 'acked', calls: rec.acks };
+  if (!expectsAck(rec)) return null;
   const minutes = Math.floor((now - (rec.lastTx || rec.utc)) / 60_000);
   return { state: minutes >= settings.ackWaitMin ? 'overdue' : 'waiting', minutes };
 }

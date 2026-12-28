@@ -2,9 +2,8 @@
 
 // A stand-in for JS8CALL's TCP API, used by the end-to-end and browser tests.
 //
-// - Connections that never write are treated as event listeners; emit() sends
-//   to them.
-// - Query connections get the reply built by replies[type](id), with the _ID
+// - emit() sends an event to every connection.
+// - A connection that sends a query gets the reply built by replies[type](id), with the _ID
 //   echoed the way JS8CALL does.
 // - With noiseOnConnect, every connection first receives a live RX.ACTIVITY
 //   event, to prove query replies aren't confused with events.
@@ -38,7 +37,6 @@ function startFakeJS8({ port = 0, replies = {}, noiseOnConnect = false } = {}) {
     }
     let buf = '';
     sock.on('data', d => {
-      listeners.delete(sock);   // writers are query connections, not the event listener
       buf += d;
       const lines = buf.split('\n');
       buf = lines.pop();

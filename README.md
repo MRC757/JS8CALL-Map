@@ -79,7 +79,7 @@ Before starting the map, configure the JS8CALL TCP API server:
 2. Go to **File → Settings → Reporting**
 3. Check **"Enable TCP Server"**
 4. Leave the port at the default **2237**
-5. Set **"Max TCP Connections"** to **3** (the default of 1 is not enough — the map uses one persistent connection for real-time events and additional short-lived connections to query station and activity data)
+5. Set **"Max TCP Connections"** to **3** (the map itself uses one connection; the rest leaves room for other programs and for reconnecting)
 6. Click **OK**
 
 For JS8Stat, also add every group you follow (for example `@AMRRON`) to your group
@@ -343,6 +343,11 @@ dividers to resize the panels.
 - **Map pins** — each station's latest report as a dot coloured by its Map Pin
   condition, with a halo sized by scope (My QTH → Region). Incidents are rings.
   A station heard without a grid square takes the grid from its own report.
+- **Magenta ring** — a station pin gets a magenta ring when that station has sent a
+  JS8Stat-formatted message (status report, incident, alert, message with an ID, or an
+  `F!` form such as `F!104`) within the station expiry time (1 hour by default). Plain
+  JS8CALL traffic, including ordinary group chat, gets no ring. The ring sits outside
+  the blue "hears you" ring when a station has both.
 - **Messages** (right) — group messages and messages addressed to you.
   **FILTER** opens a filter box per column. Requests for information are pink.
 - **Live feed** (bottom right) — every decode, laid out like JS8CALL's `DIRECTED.TXT`.
@@ -363,6 +368,11 @@ bar then shows **TX READY**. The Transmit menu has forms for a **Status Report**
 condition), **Message**, **Alert** and **Incident**. A received report's window has
 **Acknowledge**, which sends an RRSR acknowledgement.
 
+The **To** field takes a group or callsign: type one, or open its drop-down to pick from
+those you used recently, the groups added in JS8CALL, and the stations heard (newest
+first, with signal strength). Typing narrows the list. JS8CALL's groups are read from its
+settings file, so they are listed only when JS8CALL runs on the same PC as the map.
+
 Every form has **Save Only** (keep it on the map without sending) and **Transmit**.
 Transmit always shows the exact text JS8CALL will send and sends nothing until you
 press **Transmit** again in that confirmation. Messages go out on JS8CALL's current
@@ -381,9 +391,13 @@ yourself.
   acknowledged: **✓2** (acknowledged by two stations), **…** (waiting) or a red **!**
   when nothing came back within 15 minutes; JS8Stat also pops up a reminder then.
   Status reports and incidents are acknowledged with RRSR replies; messages to a
-  callsign by JS8CALL's automatic **ACK**. Group messages and alerts are not
-  acknowledged on the air, so their window lists the stations that reported hearing
-  you in the last 30 minutes instead.
+  callsign by JS8CALL's automatic **ACK**. Stations in a group may ACK a group message
+  too; each one is counted, but because replying is optional a group message is never
+  marked waiting or overdue. Alerts are not acknowledged on the air. The record's
+  window also lists the stations that reported hearing you in the last 30 minutes.
+- **Unknown senders.** JS8CALL sometimes misses the first part of a transmission, which
+  carries the callsign. If the rest of a group message was decoded, JS8Stat still shows it,
+  and counts an acknowledgement, with the sender given as **UNKNOWN**.
 - **Resend.** A record you transmitted has **Resend**, which sends exactly the same
   text and ID again (after the usual confirmation). Stations that already have it
   ignore the repeat; the window shows how many times it was resent.
@@ -527,13 +541,13 @@ Browser  (Leaflet.js + ES modules in public/js/)
 ```
 
 **server.js responsibilities:**
-- Maintains a **persistent listen-only TCP connection** to JS8CALL for real-time events (`RX.SPOT`, `RX.DIRECTED`, `RX.ACTIVITY`) — this socket is never written to
-- Opens **short-lived TCP connections** every 30 seconds (configurable) to query callsign, grid, and activity history — each query connects, waits for the reply carrying its own `_ID` (ignoring any live events that arrive first), and closes (requires Max TCP Connections ≥ 3 in JS8CALL settings)
+- Maintains **one persistent TCP connection** to JS8CALL for everything: real-time events (`RX.SPOT`, `RX.DIRECTED`, `RX.ACTIVITY`), queries and transmissions. JS8CALL 3.0.3 and earlier can crash when a client disconnects while it is replying ([JS8Call-improved #392](https://github.com/JS8Call-improved/JS8Call-improved/pull/392)), so connections are never opened per query
+- Every 30 seconds (configurable) queries callsign, grid, and activity history, one at a time, matching each reply by its `_ID` among the live events
 - Serves the web interface and bundled offline data, listening on `127.0.0.1:8181` by default; rejects WebSocket connections from other websites
 - Pushes live updates to all connected browsers via WebSocket, only when something actually changed
 - Opens the default browser once listening (packaged `.exe`, or `--open`)
 - Handles `SIGINT` / `SIGTERM` for graceful shutdown
-- For JS8Stat, sends `TX.SEND_MESSAGE` (and optionally `MODE.SET_SPEED`) on its own short-lived connection, only for a browser the `transmit` setting allows and only after the operator confirms in the page; it also asks JS8CALL for the dial frequency (`RIG.GET_FREQ`) and speed (`MODE.GET_SPEED`)
+- For JS8Stat, sends `TX.SEND_MESSAGE` (and optionally `MODE.SET_SPEED`), only for a browser the `transmit` setting allows and only after the operator confirms in the page; it also asks JS8CALL for the dial frequency (`RIG.GET_FREQ`) and speed (`MODE.GET_SPEED`)
 
 **lib/js8stat/ responsibilities:**
 - `protocol.js` decodes and builds the status message formats (status reports, incidents, alerts, group messages, RRSR and JS8CALL ACKs, relays) and estimates airtime
@@ -552,7 +566,7 @@ basemap), `grid-overlay.js`, `us-overlays.js`, `daynight.js` (night and greyline
 `markers.js`, `sidebar.js`, `detail.js`, `selection.js`, `measure.js`,
 `heard-paths.js`, `theme.js` and `ws.js` (server messages) each own one part of the
 page; `js8stat.js` (JS8Stat state, dialogs and delivery helpers), `cs-dashboard.js`
-(menus, clock and layout), `cs-statreps.js`, `cs-messages.js`, `cs-alerts.js`,
+(menus, clock and layout), `cs-statreps.js`, `cs-target.js`, `cs-messages.js`, `cs-alerts.js`,
 `cs-forms.js` (transmit forms, airtime, relay picker) and `cs-roster.js` make up JS8Stat; `sun.js`, `geo.js` and `util.js` are pure maths/formatting and are unit-tested
 in Node. Together they:
 - Renders a Leaflet map with a fully offline vector world basemap (TopoJSON via world-atlas)
@@ -635,8 +649,11 @@ JS8CALL Map/
 - By default the server only listens on this PC (`127.0.0.1`)
 - Start it with `--host 0.0.0.0` (or `{ "webHost": "0.0.0.0" }` in `config.json`), allow it through Windows Firewall when prompted, and browse to `http://<this-pc's-ip>:8181`
 
+**JS8CALL closes by itself while the map is running**
+- Map versions up to 2.0.0 opened several short connections every 30 seconds, which could trigger a crash in JS8CALL 3.0.3 and earlier. Update the map; also update JS8CALL when a release after 3.0.3 is available
+
 **"CONNECTIONS FULL" appears in JS8CALL or the map shows a constant disconnect loop**
-- JS8CALL's TCP connection limit has been reached (default is 1, which is not enough)
+- JS8CALL's TCP connection limit has been reached (the default of 1 leaves no room if another program is connected)
 - Go to **File → Settings → Reporting** in JS8CALL and set **Max TCP Connections** to **3**
 - Restart JS8CALL to clear any stuck connections, then restart the map server
 

@@ -10,6 +10,7 @@ const fs        = require('fs');
 const { loadConfig, configHint, HELP }                  = require('./lib/config');
 const { createStationStore }                            = require('./lib/station-store');
 const { isResponseTo, isAllowedOrigin, isLoopbackAddress, LineSplitter } = require('./lib/net-utils');
+const { readJS8CallGroups } = require('./lib/js8call-groups');
 const { browserUrl, openBrowser, hasDesktop, networkUrls } = require('./lib/open-browser');
 const { ASSETS, assetPath }                             = require('./lib/assets');
 const { createRecorder }                                = require('./lib/recorder');
@@ -81,6 +82,7 @@ const store = createStationStore({
   ttl:         config.ttlMinutes * 60 * 1000,
   maxMessages: config.maxMessages,
   onText:      heard => js8stat && js8stat.handleHeard(heard),
+  onFrame:     frame => js8stat && js8stat.handleFrame(frame),
 });
 
 const records = createRecordStore({
@@ -148,6 +150,10 @@ async function handleClientMessage(ws, mayTransmit, data) {
     } else if (req.type === 'CS_ROUTES') {
       // Direct path and relay suggestions for a message to a callsign.
       reply({ ok: true, routes: js8stat.routes(String(req.target || '')) });
+    } else if (req.type === 'CS_JS8_GROUPS') {
+      // Groups added in JS8CALL, for the "To" drop-down. Only known when it runs on this PC.
+      const local = config.js8Host === 'localhost' || isLoopbackAddress(config.js8Host);
+      reply({ ok: true, groups: local ? await readJS8CallGroups() : [] });
     } else if (req.type === 'CS_DELETE') {
       if (!mayTransmit) throw new Error('Records can only be deleted from a browser on the PC running the map');
       reply({ ok: records.remove(Number(req.id)) });
@@ -163,64 +169,52 @@ const cleanupTimer = setInterval(() => {
 const pruneTimer = setInterval(() => records.prune(), 60 * 60 * 1000);
 
 // ─── JS8CALL TCP Client ───────────────────────────────────────────────────────
-// The persistent connection is used only as an event stream. Queries use
-// short-lived connections: connect → write one command → read the reply → close.
+// Everything uses one connection that stays open: live events, queries and
+// commands. JS8CALL 3.0.3 and earlier can crash when a client disconnects while
+// it is replying (JS8Call-improved PR #392), so never open a connection per query.
 
 let socket    = null;
 let pollTimer = null;
 let queryId   = Date.now();
+const pendingQueries = new Map();   // _ID → { type, finish(err, reply) }
 
 /** Send one command to JS8CALL and resolve with its matching reply. */
 function queryJS8Call(type, value = '') {
   return new Promise((resolve, reject) => {
-    const id       = ++queryId;
-    const conn     = new net.Socket();
-    const splitter = new LineSplitter();
-    let   settled  = false;
-
-    const finish = (err, result) => {
-      if (settled) return;
-      settled = true;
+    if (!js8callConnected) return reject(new Error('closed'));
+    const id = ++queryId;
+    const finish = (err, reply) => {
+      if (!pendingQueries.delete(id)) return;
       clearTimeout(deadline);
-      conn.removeAllListeners();
-      conn.on('error', () => {});
-      conn.destroy();
-      err ? reject(err) : resolve(result);
+      err ? reject(err) : resolve(reply);
     };
     const deadline = setTimeout(() => finish(new Error('timeout')), QUERY_TIMEOUT);
-
-    conn.connect(config.js8Port, config.js8Host, () => {
-      conn.write(JSON.stringify({ type, value, params: { _ID: id } }) + '\n');
-    });
-
-    conn.on('data', chunk => {
-      for (const line of splitter.push(chunk)) {
-        let parsed;
-        try { parsed = JSON.parse(line); } catch { continue; }
-        // Live events can arrive on this socket before the reply — skip them.
-        if (isResponseTo(parsed, type, id)) {
-          if (recorder) recorder.record('reply', line, { query: type });
-          return finish(null, parsed);
-        }
-      }
-    });
-
-    conn.on('error', err => finish(err));
-    conn.on('close', () => finish(new Error('closed')));
+    pendingQueries.set(id, { type, finish });
+    socket.write(JSON.stringify({ type, value, params: { _ID: id } }) + '\n');
   });
 }
 
-/** Send one command that has no reply (e.g. TX.SEND_MESSAGE) on its own short connection. */
+/** Give a line from JS8CALL to the query it answers. False if it is a live event. */
+function settleQuery(line) {
+  if (!pendingQueries.size) return false;
+  let msg;
+  try { msg = JSON.parse(line); } catch { return false; }
+  for (const [id, q] of pendingQueries) {
+    if (!isResponseTo(msg, q.type, id)) continue;
+    if (recorder) recorder.record('reply', line, { query: q.type });
+    q.finish(null, msg);
+    return true;
+  }
+  return false;
+}
+
+/** Send one command that has no reply (e.g. TX.SEND_MESSAGE). */
 function sendToJS8(type, value = '', params = {}) {
   return new Promise((resolve, reject) => {
-    const conn = new net.Socket();
-    const deadline = setTimeout(() => { conn.destroy(); reject(new Error('JS8CALL did not accept the connection')); }, QUERY_TIMEOUT);
-    conn.on('error', err => { clearTimeout(deadline); reject(new Error(`Could not reach JS8CALL: ${err.message}`)); });
-    conn.connect(config.js8Port, config.js8Host, () => {
-      const line = JSON.stringify({ type, value, params: { ...params, _ID: ++queryId } }) + '\n';
-      if (recorder) recorder.record('sent', line.trim());
-      conn.end(line, () => { clearTimeout(deadline); resolve(); });
-    });
+    if (!js8callConnected) return reject(new Error('JS8CALL is not connected'));
+    const line = JSON.stringify({ type, value, params: { ...params, _ID: ++queryId } }) + '\n';
+    if (recorder) recorder.record('sent', line.trim());
+    socket.write(line, err => (err ? reject(new Error(`Could not reach JS8CALL: ${err.message}`)) : resolve()));
   });
 }
 
@@ -261,6 +255,7 @@ function connectToJS8Call() {
 
   socket.on('data', chunk => {
     for (const line of splitter.push(chunk)) {
+      if (settleQuery(line)) continue;
       if (recorder) recorder.record('event', line);
       if (!store.processMessage(line) && line.includes('"CLOSE"')) console.log('JS8CALL sent CLOSE');
     }
@@ -281,6 +276,7 @@ function connectToJS8Call() {
     if (js8callConnected) console.log('JS8CALL disconnected – retrying in 5 s…');
     js8callConnected = false;
     clearInterval(pollTimer);
+    for (const q of [...pendingQueries.values()]) q.finish(new Error('closed'));
     broadcast({ type: 'CONNECTION_STATUS', connected: false });
     setTimeout(connectToJS8Call, 5_000);
   });

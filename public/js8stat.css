@@ -256,6 +256,26 @@ path.cs-bounce, svg.cs-bounce {
 .cs-dialog input[readonly] { background: #e9ecef; color: #555; }
 .cs-dialog input:focus, .cs-dialog select:focus, .cs-dialog textarea:focus { outline: 2px solid #4477ff; outline-offset: 0; border-color: #4477ff; }
 .cs-upper { text-transform: uppercase; }
+
+/* "To" field drop-down */
+.cs-combo { position: relative; }
+.cs-dialog .cs-combo input { padding-right: 28px; }
+.cs-combo-btn { position: absolute; top: 0; right: 0; bottom: 0; width: 26px; background: none; border: none; cursor: pointer; }
+.cs-combo-btn::before {
+  content: ''; position: absolute; left: 8px; top: 50%; width: 6px; height: 6px; margin-top: -5px;
+  border: solid #333; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.cs-combo-list {
+  position: fixed; z-index: 10; overflow: hidden auto; scrollbar-gutter: stable; background: #fff; color: #333;
+  border: 1px solid #999; border-radius: 4px; box-shadow: 0 6px 18px rgba(0,0,0,0.35); font-size: 13px;
+}
+.cs-combo-list[hidden] { display: none; }
+.cs-combo-head { padding: 4px 8px; background: #e9ecef; color: #555; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.cs-combo-list [role="option"] { display: flex; justify-content: space-between; gap: 16px; padding: 5px 8px; cursor: pointer; white-space: nowrap; }
+.cs-combo-list [role="option"] span { color: #666; }
+.cs-combo-list [aria-selected="true"] { background: #dfe8ff; }
+.cs-combo-list [role="option"]:hover, .cs-combo-list [role="option"].active { background: #4477ff; color: #fff; }
+.cs-combo-list [role="option"]:hover span, .cs-combo-list [role="option"].active span { color: #fff; }
 .cs-counter { font-style: normal; font-family: 'Kode Mono', monospace; color: #444; }
 .cs-counter.cs-over { color: #dc3545; font-weight: 700; }
 .cs-hint { color: #555; font-size: 12px; }

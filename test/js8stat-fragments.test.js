@@ -53,12 +53,42 @@ test('a message with a frame missing, or on another offset, is not pieced togeth
   assert.deepEqual(feed(), []);
 });
 
-test('messages heard with their callsign, and band chatter, are left alone', () => {
-  const { frame, feed, records } = setup();
-  frame('KR4QMP: ', 1, { at: 100 });
-  frame('@SITREP  ', 0, { at: 115 });
-  frame('MSG HELLO', 2, { at: 130 });
-  frame('@ALLCALL CQ CQ CQ ', 2, { at: 200 });
-  assert.ok(!feed().some(l => l.startsWith('UNKNOWN')), feed().join());
+test('the sender is kept when another station transmits a few Hz away (as heard on 2026-12-28)', async () => {
+  const { cs, records, store, frame, feed } = setup();
+  const { id } = await sendReport(cs);
+  frame('KF0ENS: ', 1, { at: 100, offset: 1502 });
+  frame('KD4EFM: KF4CCG HEARTBEAT SNR -01 ', 3, { at: 100.1, offset: 1496 });
+  frame('@SITREP  ', 0, { at: 115, offset: 1502 });
+  frame('RRSR KJ4QE', 0, { at: 130, offset: 1501 });
+  frame('O,V29', 2, { at: 145, offset: 1501 });
+  assert.deepEqual(records.records.get(id).acks, ['KF0ENS']);
+  // JS8CALL reporting it whole as well changes nothing
+  store.processMessage({ type: 'RX.DIRECTED', value: '@SITREP  RRSR KJ4QEO,V29 \u2662',
+    params: { FROM: 'KF0ENS', TO: '@SITREP', TEXT: '@SITREP  RRSR KJ4QEO,V29 \u2662', UTC: T0 + 145_500, SNR: -12, OFFSET: 1501 } });
+  assert.deepEqual(records.records.get(id).acks, ['KF0ENS']);
+  assert.equal(feed().filter(l => /RRSR/.test(l)).length, 1, feed().join(' | '));
+});
+
+test('two group messages 5 Hz apart are kept separate', () => {
+  const { frame, feed } = setup();
+  frame('K1ABC: ', 1, { at: 100, offset: 1500 });
+  frame('K4XYZ: ', 1, { at: 100.1, offset: 1505 });
+  frame('@AAA ', 0, { at: 115, offset: 1500 });
+  frame('@BBB ', 0, { at: 115.1, offset: 1505 });
+  frame('ONE', 2, { at: 130, offset: 1501 });
+  frame('TWO', 2, { at: 130.1, offset: 1506 });
+  assert.deepEqual(feed().filter(l => l.includes('@')).sort(), ['K1ABC: @AAA ONE', 'K4XYZ: @BBB TWO']);
+});
+
+test('band chatter and messages to a callsign are left alone', () => {
+  const { frame, feed, records, store } = setup();
+  frame('@ALLCALL CQ CQ CQ ', 2, { at: 100 });
+  frame('KD4EFM: KF4CCG INFO ', 1, { at: 200 });
+  frame('@SITREP IS BUSY', 2, { at: 215 });
+  frame('FT-710, 7', 0, { at: 300 });
+  frame('10 CONSOLE, EL98A', 0, { at: 315 });
+  frame('EM24 PICKUP', 2, { at: 330 });
+  assert.ok(!feed().some(l => l.startsWith('UNKNOWN')), feed().join(' | '));
   assert.equal(records.records.size, 0);
+  assert.deepEqual([...store.stations.keys()], ['KD4EFM'], 'pieces of text are not stations');
 });

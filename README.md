@@ -395,8 +395,9 @@ yourself.
   too; each one is counted, but because replying is optional a group message is never
   marked waiting or overdue. Alerts are not acknowledged on the air. The record's
   window also lists the stations that reported hearing you in the last 30 minutes.
-- **Unknown senders.** JS8CALL sometimes misses the first part of a transmission, which
-  carries the callsign. If the rest of a group message was decoded, JS8Stat still shows it,
+- **Pieced-together messages.** JS8CALL sometimes doesn't report a group message whole, for
+  example when another station is a few Hz away; JS8Stat then puts it together from its
+  parts. If the first part, which carries the callsign, was missed but the rest of a group message was decoded, JS8Stat still shows it,
   and counts an acknowledgement, with the sender given as **UNKNOWN**.
 - **Resend.** A record you transmitted has **Resend**, which sends exactly the same
   text and ID again (after the usual confirmation). Stations that already have it

@@ -23,13 +23,15 @@ const bandActivity = (entries) => ({ type: 'RX.BAND_ACTIVITY', value: '', params
 
 test('isValidCallsign requires a digit and sane characters', () => {
   for (const c of ['W1AW', 'KN4CRD', 'VE3/W1AW', 'W1AW/P', '9A1A']) assert.ok(S.isValidCallsign(c), c);
-  for (const c of ['CQ', 'GRID', '@ALLCALL', 'W', '', 'W1AW!', 'ABCDEFGHIJKL9X']) assert.ok(!S.isValidCallsign(c), c);
+  for (const c of ['CQ', 'GRID', '@ALLCALL', 'W', '', 'W1AW!', '10', 'ABCDEFGHIJKL9X']) assert.ok(!S.isValidCallsign(c), c);
 });
 
 test('parseBandText handles "CALL: text" and "CALL text"', () => {
   assert.deepEqual(S.parseBandText('KN4CRD: @ALLCALL CQ CQ'), { callsign: 'KN4CRD', text: 'KN4CRD: @ALLCALL CQ CQ' });
   assert.equal(S.parseBandText('W1AW HELLO').callsign, 'W1AW');
   assert.equal(S.parseBandText('  w1aw: hi ').callsign, 'W1AW');
+  assert.equal(S.parseBandText('10 CONSOLE, EL98A'), null);
+  assert.equal(S.parseBandText('EM24 PICKUP'), null);  // a grid square, mid-message
   assert.equal(S.parseBandText('CQ CQ CQ'), null);     // no digit → not a callsign
   assert.equal(S.parseBandText('@ALLCALL: hi'), null);
   assert.equal(S.parseBandText(''), null);

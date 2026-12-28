@@ -441,11 +441,11 @@ control operator for anything sent.
 | Control | Function |
 |---|---|
 | Theme selector | Switch between Dark, Midnight, Terminal, Light, and Slate colour themes |
-| **Grid** | Toggle the Maidenhead grid overlay on/off |
+| **Grid** | Toggle the Maidenhead grid overlay on/off (off at start) |
 | **Night** | Toggle the day/night (solar terminator) overlay — useful for HF propagation planning |
 | **Greyline** | Toggle the twilight band along the terminator (sun 0° to 6° below the horizon) |
 | **Heard Me** | Draw great-circle paths from your station to every station that recently reported hearing you |
-| **US States** | Toggle US state and county border overlay; county names appear at zoom ≥ 8 |
+| **US States** | Toggle US state and county border overlay (on at start); county names appear at zoom ≥ 8 |
 | **Interstates** | Toggle US interstate highway overlay; route numbers appear at zoom ≥ 7 |
 | **Measure Distance** | Activate measure mode — a hint banner guides you to click two points |
 | **✕ Clear Measure** | Remove the measurement line and result |

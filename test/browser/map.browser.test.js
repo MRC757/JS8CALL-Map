@@ -67,6 +67,20 @@ test('map UI in a real browser', {
     assert.equal(await ev(`document.getElementById('connection-status').textContent.trim()`), '● Connected to JS8CALL');
   });
 
+  await t.test('opens with US states shown and the grid off', async () => {
+    const pressed = id => ev(`document.getElementById('${id}').getAttribute('aria-pressed')`);
+    assert.equal(await pressed('btn-us-counties'), 'true');
+    assert.equal(await pressed('btn-grid'), 'false');
+    const lines = `document.querySelectorAll('.leaflet-overlay-pane path').length`;
+    await page.waitFor(`${lines} > 3`);
+    const before = await ev(lines);
+    await ev(`document.getElementById('btn-grid').click()`);
+    assert.ok(await ev(lines) > before, 'Grid draws its lines when switched on');
+    await ev(`document.getElementById('btn-grid').click()`);
+    assert.equal(await ev(lines), before, 'and removes them again');
+    if (process.env.SCREENSHOT_DIR) { await sleep(800); await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'start.png')); }
+  });
+
   await t.test('sidebar lists every station including home', async () => {
     const items = await ev(`[...document.querySelectorAll('.station-item')].map(e => e.dataset.callsign)`);
     for (const cs of ['W1AW', 'KN4CRD', 'K4ABC', 'N4XYZ', 'VE3AAA', 'KC1OLD']) assert.ok(items.includes(cs), cs);
@@ -177,9 +191,8 @@ test('map UI in a real browser', {
   });
 
   await t.test('county labels only for the area in view, and only from zoom 8', async () => {
-    await ev(`document.getElementById('btn-us-counties').click()`);
-    await sleep(2500);
-    await setView(35.9, -86.7, 9);
+    await setView(35.9, -86.7, 9);   // US states are already on
+    await page.waitFor(`document.querySelectorAll('.us-county-label').length > 5`);
     const n = await ev(`document.querySelectorAll('.us-county-label').length`);
     assert.ok(n > 5 && n < 400, `${n} of 3,143 labels in the DOM`);
     await setView(35.9, -86.7, 6);
@@ -188,6 +201,7 @@ test('map UI in a real browser', {
   });
 
   await t.test('subsquare canvas is HiDPI and redraws while panning', async () => {
+    await ev(`document.getElementById('btn-grid').click()`);
     await setView(35.9, -86.7, 10);
     const c = await ev(`(() => { const c = document.querySelector('#map > canvas'); return { w: c.width, sx: js8map.map.getSize().x, dpr: devicePixelRatio }; })()`);
     assert.equal(c.w, c.sx * c.dpr);

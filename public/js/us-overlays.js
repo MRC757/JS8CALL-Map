@@ -7,7 +7,7 @@ import { cssVar, escHtml, setToggle } from './util.js';
 let usNationLayer, usStatesLayer, usCountiesLayer, usCountyLabels;
 let usHighwayLayer, usHighwayLabels;
 let usAtlasData = null, usCountyNames = null, usHighwayData = null;
-let countiesVisible = false, highwaysVisible = false;
+let countiesVisible = true, highwaysVisible = false;   // US states are shown at start
 
 /** Centroid of a polygon's exterior ring (array of [lon,lat]). */
 function ringCentroid(ring) {
@@ -150,6 +150,7 @@ export function initUsOverlays() {
     setToggle(cBtn, countiesVisible);
     countiesVisible ? showCounties() : hideCounties();
   });
+  if (countiesVisible) showCounties();
 
   const hBtn = document.getElementById('btn-us-highways');
   hBtn.addEventListener('click', () => {

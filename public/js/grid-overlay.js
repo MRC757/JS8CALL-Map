@@ -8,7 +8,7 @@ import { cssVar, setToggle } from './util.js';
 const { latLonToGrid } = globalThis.Grid;
 
 const gridPolyLayer = L.layerGroup().addTo(map);
-let   gridVisible   = true;
+let   gridVisible   = false;   // off at start; the map opens with US states
 
 function redrawPolyGrid() {
   gridPolyLayer.clearLayers();

@@ -6,7 +6,7 @@ An interactive browser-based map that displays the real-time locations of ham ra
 
 **JS8Stat** adds group status reporting over JS8CALL with no internet needed: status reports, incidents, alerts and group messages, acknowledgements and resends, relay suggestions, a group roster, and an optional transmit side. It reads and sends the same message formats as CommStat stations. It is not CommStat (see [JS8Stat View](#js8stat-view)).
 
-![JS8Stat view: status reports with acknowledgements, map pins, messages and live feed](docs/js8stat.png)
+![JS8Stat view: status reports and F! forms, map pins, an F!305 alert, messages and live feed](docs/js8stat.png)
 
 ![Light](https://github.com/user-attachments/assets/7c6e1e9f-239b-4f4f-bd51-27bef5bcf27c)
 ![Slate](https://github.com/user-attachments/assets/960c92b4-2686-47f2-97e5-3d8729c45378)
@@ -44,6 +44,7 @@ An interactive browser-based map that displays the real-time locations of ham ra
 - **Private by default** — only reachable from the same PC unless you opt in to LAN access; other websites can't read the live feed through your browser
 - **Auto-reconnect** — reconnects to JS8CALL automatically if it restarts; 15-second connect timeout prevents hangs
 - **JS8Stat view** — decodes status reports (StatReps), incidents, group alerts and group messages heard by JS8CALL, in the formats CommStat-compatible stations use, and shows them: a StatRep table with traffic-light condition cells, status pins on the map, a messages table, pop-up alerts and a live feed. Records are kept for 7 days (configurable) across restarts
+- **SitRepNet forms and status board** — `F!104`, `F!304`, `F!305`, `F!306` and `F!505` reports sent, received and mapped, a board of every station's current problems with a summary to read on a net, and catch-up from JS8CALL's log of reports heard while the map was closed
 - **JS8Stat transmit (optional)** — send StatReps, alerts, group messages, incidents and acknowledgements through JS8CALL, with acknowledgement tracking and resend, airtime estimates, relay suggestions, a group roster, and clock and group-membership checks. Off until the operator switches it on, and every transmission shows the exact text and asks for confirmation first
 - **Session recording** — `--record` saves JS8CALL's raw traffic so real sessions can be replayed as tests
 - **Graceful shutdown** — `Ctrl+C` closes all connections cleanly
@@ -171,13 +172,14 @@ npm run test:browser   # drives the real map in headless Chrome/Edge
 ```
 
 `npm test` covers the Maidenhead grid, sun and great-circle maths, JS8CALL message
-parsing (deduplication, expiry, validation, "hears you" reports), configuration,
+parsing (deduplication, expiry, validation, "hears you" reports), JS8Stat (message formats,
+`F!` forms, records, delivery, reading JS8CALL's log), configuration,
 recording and replay, the `.exe` asset list, and an end-to-end run of the server
 against a simulated JS8CALL.
 
 `npm run test:browser` starts the server against a simulated JS8CALL and checks the
 map in a headless browser: fanned-out pins, fading, "hears you" rings and paths,
-greyline, the detail panel, measuring, labels and themes. It finds Chrome, Chromium
+greyline, the detail panel, measuring, labels, themes, and the JS8Stat panels and forms. It finds Chrome, Chromium
 or Edge automatically (set `CHROME_PATH` to use another) and is skipped if none is
 installed. Set `SCREENSHOT_DIR` to save screenshots.
 
@@ -219,6 +221,7 @@ Defaults work for a typical single-PC setup. To change them, use any of the foll
 | Messages per station | `maxMessages` | `JS8MAP_MAX_MESSAGES` | `--max-messages` | `100` |
 | Open browser at startup | `openBrowser` | `JS8MAP_OPEN` | `--open` / `--no-open` | on for the installed app (when a desktop is available), off from source |
 | Record raw JS8CALL traffic | `record` | `JS8MAP_RECORD` | `--record <file>` | off |
+| JS8CALL's message log | `js8Log` | `JS8MAP_JS8_LOG` | `--js8-log <file>\|off` | `auto` (found when JS8CALL runs on this PC) |
 | Who may transmit JS8Stat traffic | `transmit` | `JS8MAP_TRANSMIT` | `--transmit off\|local\|lan` | `local` (a browser on this PC only) |
 | Where JS8Stat records are saved | `dataDir` | `JS8MAP_DATA_DIR` | `--data-dir <folder>` | `%LOCALAPPDATA%\js8call-map` (Windows), `~/.local/share/js8call-map` (Linux) |
 | Keep JS8Stat records (days) | `keepDays` | `JS8MAP_KEEP_DAYS` | `--keep-days` | `7` |
@@ -294,10 +297,10 @@ Pushing a version tag builds the Windows exe and both Linux packages on GitHub a
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
 
 ```bash
-npm version 2.0.0 --no-git-tag-version
-git commit -am "Release v2.0.0"
-git tag v2.0.0
-git push origin main v2.0.0
+npm version 2.1.0 --no-git-tag-version
+git commit -am "Release v2.1.0"
+git tag v2.1.0
+git push origin main v2.1.0
 ```
 
 The workflow checks the tag matches `package.json`, runs the tests on each platform,
@@ -340,8 +343,26 @@ dividers to resize the panels.
   green, yellow, red or grey (unknown); incidents are purple (Event) or magenta
   (Attack). Click a row for the full report, the **ID** to find its pin, or the
   callsign to open the station.
+- **SitRepNet and JS8Spotter forms** — `F!104` and `F!304` situation reports (and the older
+  `F!301`), `F!306` power reports and `F!505` area assessments are decoded into the same
+  table and pins, with the form name in the **ID** column. An `F!104` gives only the overall
+  condition, and an `F!306` only power: green when normal, red after an outage of two hours
+  or more or when power can't be relied on, otherwise yellow. For an
+  `F!505`, each condition cell shows its worst answer and the Map Pin cell the average of all 32. The report's window lists every answer. An `F!305`
+  awareness/alert report pops up like an alert, with its area, time frame and how reliable
+  the sender rates it; its colour comes from the time frame (red now, orange within days,
+  yellow otherwise), and a triangle marks its grid if it gives one. A form too
+  garbled to decode stays in the Messages table as text.
+- **Status board** (**View → Status Board**) — one line per reporting station, worst first,
+  with its problems and how old the information is. Each condition comes from the
+  station's newest report that gives a value for it. Choose the period and group, show
+  problems only, or copy the plain-text summary to read or pass on over a net.
+- **Reports heard while the map was closed** are read from JS8CALL's own `DIRECTED.TXT`
+  when the map starts and each time it connects, back to `keepDays`. The file is only
+  read, never changed. Reports you deleted are not brought back.
 - **Map pins** — each station's latest report as a dot coloured by its Map Pin
-  condition, with a halo sized by scope (My QTH → Region). Incidents are rings.
+  condition, with a halo sized by scope (My QTH → Region). Incidents are rings. An `F!306` pin shows
+  the power condition, unless the station's last overall report was worse.
   A station heard without a grid square takes the grid from its own report.
 - **Magenta ring** — a station pin gets a magenta ring when that station has sent a
   JS8Stat-formatted message (status report, incident, alert, message with an ID, or an
@@ -349,7 +370,9 @@ dividers to resize the panels.
   JS8CALL traffic, including ordinary group chat, gets no ring. The ring sits outside
   the blue "hears you" ring when a station has both.
 - **Messages** (right) — group messages and messages addressed to you.
-  **FILTER** opens a filter box per column. Requests for information are pink.
+  **FILTER** opens a filter box per column. Click a message to open it; **Show on Map**
+  finds its sender, even one no longer listed, if its grid square is known.
+  Requests for information, and for one of your forms, are pink.
 - **Live feed** (bottom right) — every decode, laid out like JS8CALL's `DIRECTED.TXT`.
 - **Alerts** — a new group alert pops up over the map in its alert colour;
   **View → Alerts** shows them again.
@@ -365,8 +388,13 @@ record's window removes it from the map only.
 Transmitting is off until you turn it on with **Transmit → Enable transmitting**; the
 bar then shows **TX READY**. The Transmit menu has forms for a **Status Report**
 (the Map Pin follows the worst condition unless you set it; **All Green** fills every
-condition), **Message**, **Alert** and **Incident**. A received report's window has
-**Acknowledge**, which sends an RRSR acknowledgement.
+condition), **Message**, **Alert**, **Incident**, and the numbered
+forms **F!104**, **F!304**, **F!305**, **F!306** and **F!505**.
+
+A received report's window has **Acknowledge**, which sends an RRSR acknowledgement, or for an `F!` form (which has no
+ID to name) `ACK` and the form's number to its sender, e.g.
+`K1ABC ACK F!104`. The map never acknowledges by itself. (JS8CALL has automatic replies of
+its own, controlled by its **AUTO** button.)
 
 The **To** field takes a group or callsign: type one, or open its drop-down to pick from
 those you used recently, the groups added in JS8CALL, and the stations heard (newest
@@ -377,6 +405,21 @@ Every form has **Save Only** (keep it on the map without sending) and **Transmit
 Transmit always shows the exact text JS8CALL will send and sends nothing until you
 press **Transmit** again in that confirmation. Messages go out on JS8CALL's current
 frequency; the optional **Speed** changes JS8CALL's speed mode first.
+
+**Numbered forms.** `F!104` is the short overall report; `F!304` says which services work
+for you, `F!306` how reliable your power is, `F!305` warns of an event, and `F!505` assesses
+an area in 32 answers. Your grid is filled in, and the state and county you used last. For an
+F!505, press **All Normal** or **All Unknown**, then change the answers that differ; the
+choices use the form's own wording. The time code at the end is added for you. They go
+out as ordinary group traffic, as JS8Spotter sends them. Tick **Send as MSG** to send one as
+a JS8CALL message instead: receiving stations store it in their inbox and may answer with
+JS8CALL's **ACK**, which is counted like the ACK of a message. An F!505 takes
+longer to send than a StatRep; the form shows the airtime.
+
+An `F!104` can say that an `F!304`, `F!306` or `F!305` is available from you. After sending
+such an F!104, the map offers to open those forms. When a station asks for one
+(`YOURCALL E? F!304`), the request appears in **Messages**; open it and press **Fill In
+F!304**, which starts from the last one you made. The map never answers by itself.
 
 **Drafts.** Anything saved with **Save Only** has a grey marker. Open it (click its
 row, or use the alert panel) and press **Edit / Send** to reopen it in its form with
@@ -393,12 +436,15 @@ yourself.
   Status reports and incidents are acknowledged with RRSR replies; messages to a
   callsign by JS8CALL's automatic **ACK**. Stations in a group may ACK a group message
   too; each one is counted, but because replying is optional a group message is never
-  marked waiting or overdue. Alerts are not acknowledged on the air. The record's
-  window also lists the stations that reported hearing you in the last 30 minutes.
+  marked waiting or overdue. Alerts are not acknowledged on the air, except an
+  `F!305`. An `F!` form is acknowledged by its number (`ACK F!104`), which counts for the
+  latest one you sent, or by JS8CALL's **ACK** if it was sent as MSG; it is marked waiting or
+  overdue only when sent as MSG to a callsign. The record's window also lists the stations that reported hearing you in the last 30 minutes.
 - **Pieced-together messages.** JS8CALL sometimes doesn't report a group message whole, for
   example when another station is a few Hz away; JS8Stat then puts it together from its
-  parts. If the first part, which carries the callsign, was missed but the rest of a group message was decoded, JS8Stat still shows it,
-  and counts an acknowledgement, with the sender given as **UNKNOWN**.
+  parts. If the first part, which carries the callsign, was missed but the rest of a group
+  message was decoded, JS8Stat still shows it, and counts an acknowledgement, with the sender
+  given as **UNKNOWN**.
 - **Resend.** A record you transmitted has **Resend**, which sends exactly the same
   text and ID again (after the usual confirmation). Stations that already have it
   ignore the repeat; the window shows how many times it was resent.
@@ -441,6 +487,7 @@ control operator for anything sent.
 | Control | Function |
 |---|---|
 | Theme selector | Switch between Dark, Midnight, Terminal, Light, and Slate colour themes |
+| **JS8Stat** | Show or hide the JS8Stat panels: status reports, messages, live feed and the Transmit, Filter and View menus |
 | **Grid** | Toggle the Maidenhead grid overlay on/off (off at start) |
 | **Night** | Toggle the day/night (solar terminator) overlay — useful for HF propagation planning |
 | **Greyline** | Toggle the twilight band along the terminator (sun 0° to 6° below the horizon) |
@@ -551,8 +598,9 @@ Browser  (Leaflet.js + ES modules in public/js/)
 - For JS8Stat, sends `TX.SEND_MESSAGE` (and optionally `MODE.SET_SPEED`), only for a browser the `transmit` setting allows and only after the operator confirms in the page; it also asks JS8CALL for the dial frequency (`RIG.GET_FREQ`) and speed (`MODE.GET_SPEED`)
 
 **lib/js8stat/ responsibilities:**
-- `protocol.js` decodes and builds the status message formats (status reports, incidents, alerts, group messages, RRSR and JS8CALL ACKs, relays) and estimates airtime
-- `store.js` keeps the records for `keepDays` in `js8stat.jsonl` (append-only, compacted on start-up), with duplicate detection by day, station and ID
+- `protocol.js` decodes and builds the status message formats (status reports, incidents, alerts, group messages, the numbered `F!` forms, RRSR and JS8CALL ACKs, relays) and estimates airtime
+- `fragments.js` puts together group messages that JS8CALL reports only in parts
+- `store.js` keeps the records for `keepDays` in `js8stat.jsonl` (append-only, compacted on start-up), with duplicate detection by day, station and ID (for `F!` forms, their content), and remembers deleted reports so the log doesn't bring them back
 - `index.js` keeps the live feed, matches acknowledgements, resends, suggests relays from who has reported hearing whom, tracks group activity for the roster, flags groups heard only in fragments, and checks the PC clock from decode timing
 
 **lib/station-store.js responsibilities:**
@@ -568,8 +616,10 @@ basemap), `grid-overlay.js`, `us-overlays.js`, `daynight.js` (night and greyline
 `heard-paths.js`, `theme.js` and `ws.js` (server messages) each own one part of the
 page; `js8stat.js` (JS8Stat state, dialogs and delivery helpers), `cs-dashboard.js`
 (menus, clock and layout), `cs-statreps.js`, `cs-target.js`, `cs-messages.js`, `cs-alerts.js`,
-`cs-forms.js` (transmit forms, airtime, relay picker) and `cs-roster.js` make up JS8Stat; `sun.js`, `geo.js` and `util.js` are pure maths/formatting and are unit-tested
-in Node. Together they:
+`cs-forms.js` (transmit forms, airtime, relay picker), `cs-board.js` and `cs-board-data.js`
+(status board), `cs-roster.js`, and `mcforms.js` and `f505.js` (the `F!` forms' questions and
+answers) make up JS8Stat; `sun.js`, `geo.js` and `util.js` are pure maths/formatting and are
+unit-tested in Node. Together they:
 - Renders a Leaflet map with a fully offline vector world basemap (TopoJSON via world-atlas)
 - Draws the Maidenhead grid overlay (polylines at low zoom, canvas at zoom ≥ 9)
 - Calculates and renders the solar terminator for the day/night overlay
@@ -591,9 +641,12 @@ JS8CALL Map/
 ├── lib/
 │   ├── station-store.js  Station/message store and JS8CALL message parsing
 │   ├── js8stat/
-│   │   ├── protocol.js   Status message formats (CommStat-compatible): decoding and encoding
+│   │   ├── protocol.js   Status message formats (CommStat-compatible, F! forms): decoding and encoding
+│   │   ├── fragments.js  Puts together messages JS8CALL reports only in parts
 │   │   ├── store.js      JS8Stat records, saved to js8stat.jsonl for keepDays
 │   │   └── index.js      Live feed, decoding, transmit/resend, relays, roster, clock and group checks
+│   ├── js8call-log.js    Reads JS8CALL's DIRECTED.TXT for reports heard while the map was closed
+│   ├── js8call-groups.js Reads the groups added in JS8CALL, for the To drop-down
 │   ├── config.js         config.json / environment / command-line settings
 │   ├── net-utils.js      Query-reply matching, WebSocket origin check, line splitter
 │   ├── open-browser.js   Opens the map in the default browser at startup
@@ -695,6 +748,8 @@ MIT — see [LICENSE](LICENSE) for full text.
 ## Acknowledgements
 
 - [JS8CALL](http://js8call.com/) by KN4CRD — JS8 digital mode software
+- [JS8Spotter](https://kf7mix.com/js8spotter.html) by KF7MIX — the `F!301` and `F!304` forms (wording © Joseph D Lyman, MIT licence)
+- [SitRepNet](https://sitrepnet.com/) by KN4AM — the `F!104`, `F!305`, `F!306` and `F!505` forms (wording © Stephen Clay McGehee, MIT licence), and [SitRepMapper](https://sitrepnet.com/sitrepmapper/), which inspired the status board
 - [Leaflet.js](https://leafletjs.com/) — interactive mapping library
 - [Natural Earth / world-atlas](https://github.com/topojson/world-atlas) — offline world map data
 - [us-atlas](https://github.com/topojson/us-atlas) — offline US state and county boundary data

@@ -110,7 +110,7 @@
 .cs-filter-link:focus-visible { outline: 2px solid #fff; }
 .cs-table td { border: 1px solid var(--cs-grid-line); padding: 3px 6px; white-space: nowrap; }
 .cs-table tbody tr { cursor: pointer; }
-.cs-table tbody tr:hover td:not(.cs-st):not(.cs-src) { background: #cce5ff; }
+.cs-table tbody tr:hover td:not(.cs-st):not(.cs-src):not(.cs-board-overall) { background: #cce5ff; }
 .cs-table td.cs-remarks, .cs-table td.cs-msg { overflow: hidden; text-overflow: ellipsis; max-width: 0; width: 100%; }
 .cs-table .cs-empty td { cursor: default; color: #555; font-style: italic; padding: 8px; }
 .cs-table .cs-empty:hover td { background: none; }
@@ -183,6 +183,7 @@ path.cs-bounce, svg.cs-bounce {
 .cs-pin-card table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 17px; }
 .cs-pin-card td:first-child { color: #d9d9d9; width: 48px; }
 [data-theme="light"] .cs-pin-card td:first-child { color: #555; }
+.cs-found { text-align: center; }
 .cs-pin-details { display: block; text-align: center; margin-top: 4px; font-size: 14px; font-weight: 700; color: #fff !important; text-decoration: underline; }
 [data-theme="light"] .cs-pin-details { color: #0055cc !important; }
 
@@ -196,8 +197,10 @@ path.cs-bounce, svg.cs-bounce {
 .cs-alert-head { display: flex; justify-content: space-between; padding: 6px 12px; font-weight: 700; letter-spacing: 0.05em; }
 .cs-alert-title { font: 900 24px/1.15 'Roboto Slab', Georgia, serif; padding: 12px 14px 4px; word-break: break-word; }
 .cs-alert-message { font-size: 18px; line-height: 1.35; padding: 4px 14px 8px; word-break: break-word; }
+.cs-alert-facts { font-size: 15px; line-height: 1.4; padding: 0 14px 8px; }
+.cs-alert-facts span { color: #ccc; }
 .cs-alert-meta { font-size: 15px; padding: 0 14px 10px; color: #ddd; }
-.cs-alert-nav { display: flex; gap: 6px; padding: 8px 10px; background: rgba(0,0,0,0.25); }
+.cs-alert-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; background: rgba(0,0,0,0.25); }
 .cs-glass {
   background: rgba(0,0,0,0.65); color: #fff; border: 1px solid #999; border-radius: 4px;
   padding: 4px 12px; font: 700 13px 'Roboto', system-ui, sans-serif; cursor: pointer;
@@ -376,3 +379,26 @@ td.cs-dlv-overdue { background: #CC2020; color: #fff; }
 .cs-roster-silent td { color: #777; }
 .cs-roster-silent .cs-roster-status { color: #CC2020; font-weight: 700; }
 .cs-chip { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -1px; border: 1px solid rgba(0,0,0,0.25); }
+
+/* ── Status board and F!505 answers ─────────────────────────────────────────── */
+.cs-board-options { align-items: flex-end; }
+.cs-dialog .cs-board-check { flex: 0 0 auto; padding: 5px 0; cursor: pointer; }
+.cs-dialog .cs-board-check input { width: auto; vertical-align: -2px; }
+.cs-board-wrap { max-height: 42vh; }
+.cs-table td.cs-board-problems { white-space: normal; width: 100%; line-height: 1.7; }
+.cs-table td.cs-board-overall { color: #fff; font-weight: 700; text-align: center; }
+.cs-table td.cs-board-overall.cs-st-2 { color: #000; }
+.cs-board-problem.cs-st-1 { color: #fff; }
+.cs-board-problem { padding: 1px 6px; border-radius: 3px; font-weight: 700; border: 1px solid rgba(0,0,0,0.2); }
+.cs-answers { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 14px; margin-bottom: 10px; font-size: 12px; }
+.cs-answers h4 { font-size: 12px; margin-bottom: 2px; }
+.cs-check { display: flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+.cs-dialog .cs-check input { width: auto; flex: none; margin: 0; }
+.cs-answer-list { margin-bottom: 10px; font-size: 13px; line-height: 1.5; }
+.cs-questions { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 14px; }
+.cs-questions select { width: 100%; }
+.cs-f505 { columns: 2; column-gap: 14px; margin-bottom: 8px; }
+.cs-f505 fieldset { break-inside: avoid; border: 1px solid #bbb; border-radius: 4px; padding: 2px 8px 6px; margin-bottom: 8px; }
+.cs-f505 legend { font-weight: 700; padding: 0 4px; }
+.cs-f505 label { display: grid; grid-template-columns: 130px minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 3px; font-size: 13px; }
+@media (max-width: 900px) { .cs-f505 { columns: 1; } }

@@ -6,7 +6,8 @@ import { map } from './map.js';
 import { setToggle, escHtml } from './util.js';
 import { cs, settings, saveSettings, on, transmitBlocker, openDialog, toast, deliveryState, playSound } from './js8stat.js';
 import { openRoster } from './cs-roster.js';
-import { openStatRepForm, openAlertForm, openMessageForm, openIncidentForm } from './cs-forms.js';
+import { openBoard } from './cs-board.js';
+import { openStatRepForm, openAlertForm, openMessageForm, openIncidentForm, openF104Form, openF304Form, openF305Form, openF306Form, openF505Form } from './cs-forms.js';
 import { initStatReps } from './cs-statreps.js';
 import { initMessages } from './cs-messages.js';
 import { initAlerts, showAlerts } from './cs-alerts.js';
@@ -133,10 +134,16 @@ const ACTIONS = {
   alert:    () => openAlertForm(),
   message:  () => openMessageForm(),
   incident: () => openIncidentForm(),
+  f104:     () => openF104Form(),
+  f304:     () => openF304Form(),
+  f305:     () => openF305Form(),
+  f306:     () => openF306Form(),
+  f505:     () => openF505Form(),
   groups:   editGroups,
   alerts:   () => { if (!showAlerts()) toast('No alerts in this period', 'warn'); },
   about:    showAbout,
   roster:   openRoster,
+  board:    openBoard,
 };
 
 // ─── Clock check ──────────────────────────────────────────────────────────────
@@ -175,7 +182,7 @@ function checkDelivery() {
     const key = `${r.id}:${r.lastTx}`;
     if (d?.state !== 'overdue' || nudged.has(key)) continue;
     nudged.add(key);
-    const what = r.kind === 'message' ? `message ${r.msgId} to ${r.target}` : `${r.kind === 'incident' ? 'incident' : 'status report'} ${r.srId}`;
+    const what = r.kind === 'message' ? `message ${r.msgId} to ${r.target}` : r.form ? `F!${r.form} report to ${r.target}` : `${r.kind === 'incident' ? 'incident' : 'status report'} ${r.srId}`;
     toast(`No acknowledgement for ${what} after ${d.minutes} min — open it to resend`, 'warn');
     playSound('message');
   }
@@ -200,6 +207,8 @@ function showAbout() {
       <p>It reads and sends the same plain-text message formats (status reports, incidents,
          alerts and group messages), so JS8Stat and CommStat stations can exchange traffic
          on the air.</p>
+      <p>It also reads and sends the numbered forms used by SitRepNet (F!104, F!305, F!306 and F!505,
+         SitRepNet.com, by KN4AM) and JS8Spotter (F!304, by KF7MIX).</p>
       <p class="cs-hint">Records are kept for ${cs.keepDays} days. Transmitting is
          ${cs.transmitMode === 'off' ? 'switched off on the server' : 'available once you enable it in the Transmit menu'};
          you are always asked before anything is sent.</p>`,

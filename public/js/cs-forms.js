@@ -1,4 +1,4 @@
-// JS8Stat transmit forms: Status Report, Alert, Message and Incident.
+// JS8Stat transmit forms: Status Report, Alert, Message, Incident and the numbered F! forms.
 // Every form offers "Save Only" and "Transmit"; Transmit always shows the exact
 // text and asks the operator to confirm before anything is sent.
 
@@ -7,9 +7,11 @@ import { escHtml } from './util.js';
 import {
   STATUS_FIELDS, STATUS_LABELS, SCOPES, INCIDENT_TYPES, ALERT_COLORS, SPEEDS, LIMITS,
   settings, saveSettings, groupList, timeId, transmitBlocker,
-  openDialog, request, confirmAndSend, toast, fmtAirtime, LONG_AIRTIME_S,
+  cs, isMe, openDialog, request, confirmAndSend, toast, fmtAirtime, LONG_AIRTIME_S,
 } from './js8stat.js';
 import { targetField, wireTarget } from './cs-target.js';
+import { F505_SECTIONS, F505_ANSWERS } from './f505.js';
+import { FORM_QUESTIONS } from './mcforms.js';
 
 const opts = (pairs, selected = '') =>
   pairs.map(([v, l]) => `<option value="${escHtml(v)}"${String(v) === String(selected) ? ' selected' : ''}>${escHtml(l)}</option>`).join('');
@@ -32,21 +34,23 @@ function counter(el, max, display) {
   update();
 }
 
-/** Footer buttons shared by every form. `collect` reads the form and returns its data. */
-function formButtons(form, collect, afterSave) {
+/**
+ * Footer buttons shared by every form. `collect` reads the form and returns its
+ * data; `afterSend` is called with it once the form has been transmitted.
+ */
+function formButtons(form, collect, afterSend) {
   const blocker = transmitBlocker();
   return [
     { label: 'Cancel', color: 'gray' },
     { label: 'Save Only', color: 'cyan', action: async () => {
       await request({ type: 'CS_SUBMIT', action: 'save', form, data: collect() });
       toast('Saved (not transmitted)');
-      afterSave?.();
     } },
     { label: 'Transmit', color: 'blue', id: 'tx', disabled: !!blocker, title: blocker, action: async () => {
       const data = collect();
       const res = await confirmAndSend(form, data);
       if (!res) return false;   // operator cancelled: keep the form open
-      afterSave?.();
+      afterSend?.(data);
     } },
   ];
 }
@@ -259,6 +263,197 @@ export function openIncidentForm(prefill = {}) {
   return dlg;
 }
 
+// ─── Numbered forms: F!104, F!304, F!305, F!306 and F!505 ─────────────────────
+
+/**
+ * The parts these forms share: addressing, where the report is for, and a comment.
+ * `area` is for forms about somewhere else (F!305): a described area, not our own.
+ * `available(data)` lists the forms to offer once this one has been sent.
+ */
+function openNumberedForm(form, title, prefill, { width, place = false, area = false, body, answers, wire = () => {}, available }) {
+  const dlg = openDialog({
+    title: prefill.replaceId ? `${title} — draft` : title,
+    width,
+    body: `
+      <div class="cs-form-row">
+        ${targetField(prefill.target ?? defaultTarget())}
+        <label class="cs-field"><span>${area ? 'Affected grid' : 'Grid'}</span><input name="grid" value="${escHtml(prefill.grid ?? (area ? '' : state.myStation.grid || ''))}"
+               maxlength="8" class="cs-upper" spellcheck="false"${area ? ' placeholder="Optional"' : ''}></label>
+        ${area ? `<label class="cs-field"><span>Affected area</span><input name="place" value="${escHtml(prefill.place || '')}"
+               maxlength="${LIMITS.place}" class="cs-upper" placeholder="VA, USA, SE REGION"></label>`
+        : `<label class="cs-field cs-field-narrow"><span>State</span><input name="state" value="${escHtml(prefill.state ?? settings.formState)}"
+               maxlength="2" class="cs-upper" spellcheck="false" placeholder="VA"></label>`}
+        ${place ? `<label class="cs-field"><span>City or county</span><input name="place" value="${escHtml(prefill.place ?? settings.formPlace)}"
+               maxlength="${LIMITS.place}" class="cs-upper" placeholder="Optional"></label>` : ''}
+        ${speedField()}
+      </div>
+      ${body}
+      <label class="cs-field cs-field-wide"><span>${area ? 'Additional information' : 'Comment'} <em class="cs-counter"></em></span>
+        <input name="comment" value="${escHtml(prefill.comment || '')}" maxlength="${LIMITS.comment}" class="cs-upper" placeholder="Optional"></label>
+      <label class="cs-check"><input type="checkbox" name="asMsg"${prefill.asMsg ? ' checked' : ''}> Send as MSG
+        <span class="cs-hint">Stations that get it store it in their JS8CALL inbox and may ACK it.</span></label>`,
+    buttons: formButtons(form, () => collect(), data => offerForms(available?.(data) || prefill.alsoOffer || [], data)),
+  });
+  const root = dlg.body;
+  wireTarget(root);
+  liveAirtime(dlg, form, () => collect(true));
+  counter(root.querySelector('[name="comment"]'), LIMITS.comment, root.querySelector('.cs-counter'));
+  wire(root);
+  function collect(quiet) {
+    // `prepared` is fixed here, so the text confirmed is exactly the text sent.
+    const data = { target: val(root, 'target'), grid: val(root, 'grid'), comment: val(root, 'comment'),
+                   answers: answers(root), speed: val(root, 'speed'), prepared: Date.now(),
+                   asMsg: root.querySelector('[name="asMsg"]').checked };
+    if (area) data.title = val(root, 'title'); else data.state = val(root, 'state');
+    if (place || area) data.place = val(root, 'place');
+    if (prefill.replaceId) data.replaceId = prefill.replaceId;
+    if (!quiet) {
+      remember(data);
+      if (!area) saveSettings({ formState: data.state.toUpperCase(), ...(place && { formPlace: data.place.toUpperCase() }) });
+    }
+    return data;
+  }
+  return dlg;
+}
+
+/** One drop-down per question, blank until answered. */
+const questionFields = (form, answers = '') => FORM_QUESTIONS[form].map(([label, list], i) => `
+      <label class="cs-field cs-field-wide"><span>${escHtml(label)}</span>
+        <select data-q="${i}">${opts([['', ''], ...list.map(([code, text]) => [code, `${code}: ${text}`])], answers[i] ?? '')}</select></label>`).join('');
+
+const questionAnswers = root => [...root.querySelectorAll('[data-q]')].map(s => s.value || ' ').join('');
+
+/** Colour an answer's drop-down like the status cell it becomes. */
+function paintAnswers(selects, colorOf) {
+  const paint = s => { s.dataset.value = colorOf(s.value) || ''; };
+  selects.forEach(s => { paint(s); s.addEventListener('change', () => paint(s)); });
+  return () => selects.forEach(paint);
+}
+
+export function openF104Form(prefill = {}) {
+  const a = prefill.answers || ' 00';
+  const names = ['overall', 'report', 'alert'];
+  const choices = [
+    ['Overall condition', [['', ''], ['1', 'Green: all operations normal, nothing significant to report'],
+      ['2', 'Yellow: under control, but degraded now or expected to be'], ['3', 'Red: significant current problems']]],
+    ['Other report available from you', [['0', 'None'], ['E', 'Situation report (F!304)'], ['P', 'Power stability report (F!306)']]],
+    ['Alert report available from you', [['0', 'None'], ['E', 'Awareness/alert report (F!305)']]],
+  ];
+  return openNumberedForm('f104', 'F!104 Situation Report', prefill, {
+    width: 640,
+    available: data => [data.answers[1] === 'E' && '304', data.answers[1] === 'P' && '306', data.answers[2] === 'E' && '305'].filter(Boolean),
+    body: choices.map(([label, list], i) => `
+      <label class="cs-field cs-field-wide"><span>${label}</span>
+        <select name="${names[i]}"${i ? '' : ' class="cs-status-select"'}>${opts(list, a[i].trim())}</select></label>`).join(''),
+    answers: root => names.map(n => val(root, n)).join(''),
+    wire: root => paintAnswers([root.querySelector('[name="overall"]')], v => v),
+  });
+}
+
+export function openF304Form(prefill = {}) {
+  return openNumberedForm('f304', 'F!304 Individual Situation Report', prefill, {
+    width: 720,
+    body: `
+      <div class="cs-form-actions">
+        <button type="button" class="cs-btn cs-btn-green cs-btn-small" data-act="all-yes">All Working</button>
+        <span class="cs-hint">Fill every answer, then change the ones that differ.</span>
+      </div>
+      <div class="cs-questions">${questionFields('304', prefill.answers)}</div>`,
+    answers: questionAnswers,
+    wire: root => root.querySelector('[data-act="all-yes"]').addEventListener('click',
+      () => root.querySelectorAll('[data-q]').forEach(s => { s.value = '1'; })),
+  });
+}
+
+export function openF305Form(prefill = {}) {
+  return openNumberedForm('f305', 'F!305 Awareness/Alert Report', prefill, {
+    width: 720,
+    area: true,
+    body: `
+      <label class="cs-field cs-field-wide"><span>Brief description of event or situation</span>
+        <input name="title" value="${escHtml(prefill.title || '')}" maxlength="${LIMITS.describe}" class="cs-upper"></label>
+      ${questionFields('305', prefill.answers)}`,
+    answers: questionAnswers,
+  });
+}
+
+export function openF306Form(prefill = {}) {
+  return openNumberedForm('f306', 'F!306 Power Stability Report', prefill, {
+    width: 720,
+    place: true,
+    body: questionFields('306', prefill.answers),
+    answers: questionAnswers,
+  });
+}
+
+export function openF505Form(prefill = {}) {
+  let q = 0;
+  const sections = F505_SECTIONS.map(([section, questions]) => `
+    <fieldset><legend>${section}</legend>${questions.map(([label, texts]) => {
+      const list = [['', ''], ...texts.map((t, i) => [String(3 - i), `${3 - i}: ${t}`]), ['X', 'X: Unknown or not applicable']];
+      const n = q++;
+      return `<label><span>${label}</span><select class="cs-status-select" data-q="${n}">${opts(list, prefill.answers?.[n] ?? '')}</select></label>`;
+    }).join('')}</fieldset>`).join('');
+  return openNumberedForm('f505', 'F!505 Area Assessment', prefill, {
+    width: 980,
+    place: true,
+    body: `
+      <div class="cs-form-actions">
+        <button type="button" class="cs-btn cs-btn-green cs-btn-small" data-act="all-3">All Normal</button>
+        <button type="button" class="cs-btn cs-btn-gray cs-btn-small" data-act="all-X">All Unknown</button>
+        <span class="cs-hint">Fill every answer, then change the ones that differ. 3 is best, 0 is worst.</span>
+      </div>
+      <div class="cs-f505">${sections}</div>`,
+    answers: root => [...root.querySelectorAll('[data-q]')].map(s => s.value || ' ').join(''),
+    wire: root => {
+      const selects = [...root.querySelectorAll('[data-q]')];
+      const repaint = paintAnswers(selects, v => F505_ANSWERS[v]?.[1]);
+      for (const v of ['3', 'X']) {
+        root.querySelector(`[data-act="all-${v}"]`).addEventListener('click', () => { selects.forEach(s => { s.value = v; }); repaint(); });
+      }
+    },
+  });
+}
+
+const NUMBERED_FORMS = {
+  104: [openF104Form, 'F!104 Situation Report'],
+  304: [openF304Form, 'F!304 Individual Situation Report'],
+  305: [openF305Form, 'F!305 Awareness/Alert Report'],
+  306: [openF306Form, 'F!306 Power Stability Report'],
+  505: [openF505Form, 'F!505 Area Assessment'],
+};
+
+/** The fields to fill a numbered form with from a record of it. */
+const formFields = r => ({ grid: r.grid, state: r.state, place: r.place, title: r.title, answers: r.answers,
+  comment: r.kind === 'alert' ? unbreak(r.message).replace(/\n/g, ' ') : r.comment });
+
+/** After an F!104 says other reports are available, offer to fill them in. Nothing is sent by this. */
+function offerForms(forms, { target }) {
+  if (!forms.length) return;
+  openDialog({
+    title: 'Send the report itself?',
+    width: 520,
+    body: `<p>Your F!104 says ${forms.length > 1 ? 'these reports are' : 'this report is'} available from you:
+        <b>${forms.map(f => NUMBERED_FORMS[f][1]).join('</b> and <b>')}</b>.</p>
+      <p class="cs-hint">You can send it now, or wait to be asked. A station that asks (${forms.map(f => `E? F!${f}`).join(', ')}) appears in Messages;
+        this program never answers by itself.</p>`,
+    buttons: [
+      { label: 'Not Now', color: 'gray' },
+      ...forms.map(f => ({ label: `Open F!${f}`, color: 'blue', id: `open-${f}`,
+        action: () => { openMine(f, target, forms.filter(x => x !== f)); } })),
+    ],
+  });
+}
+
+/** Can we answer a request for this form? */
+export const canOpenForm = form => !!NUMBERED_FORMS[form];
+
+/** Open a numbered form for `target`, starting from the last one we made, if any is kept. */
+export function openMine(form, target, alsoOffer = []) {
+  const last = [...cs.records.values()].filter(r => r.form === form && isMe(r.from)).sort((a, b) => b.utc - a.utc)[0];
+  return NUMBERED_FORMS[form][0]({ ...(last && formFields(last)), ...(isDraft(last) && { replaceId: last.id, asMsg: last.asMsg }), target, alsoOffer });
+}
+
 // ─── Reopening saved drafts ───────────────────────────────────────────────────
 
 /** Saved (not yet transmitted) records can be reopened, edited and sent. */
@@ -273,6 +468,7 @@ const unbreak = t => String(t || '').split('||').map(l => l.trim()).join('\n');
 export function openDraft(rec) {
   if (!isDraft(rec)) return null;
   const base = { target: rec.target, replaceId: rec.id };
+  if (NUMBERED_FORMS[rec.form]) return NUMBERED_FORMS[rec.form][0]({ ...base, ...formFields(rec), asMsg: rec.asMsg });
   switch (rec.kind) {
     case 'statrep':
       return openStatRepForm({ ...base, id: rec.srId, grid: rec.grid, scope: rec.scope, remarks: unbreak(rec.remarks),

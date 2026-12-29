@@ -6,6 +6,17 @@ Files: *
 Copyright: 2025-2026 JS8CALL Map Contributors
 License: MIT
 
+Files: public/js/f505.js
+Copyright: 2025-2026 JS8CALL Map Contributors,
+ Stephen Clay McGehee, KN4AM (F!505 form and answer wording)
+License: MIT
+
+Files: public/js/mcforms.js
+Copyright: 2025-2026 JS8CALL Map Contributors,
+ 2026 Joseph D Lyman, KF7MIX (F!301 and F!304 form and answer wording),
+ Stephen Clay McGehee, KN4AM (F!305 and F!306 form and answer wording)
+License: MIT
+
 Files: node_modules/leaflet/*
 Copyright: 2010-2023 Volodymyr Agafonkin, 2010-2011 CloudMade
 License: BSD-2-Clause

@@ -11,6 +11,7 @@ const { loadConfig, configHint, HELP }                  = require('./lib/config'
 const { createStationStore }                            = require('./lib/station-store');
 const { isResponseTo, isAllowedOrigin, isLoopbackAddress, LineSplitter } = require('./lib/net-utils');
 const { readJS8CallGroups } = require('./lib/js8call-groups');
+const { findDirectedLog, readDirectedLog } = require('./lib/js8call-log');
 const { browserUrl, openBrowser, hasDesktop, networkUrls } = require('./lib/open-browser');
 const { ASSETS, assetPath }                             = require('./lib/assets');
 const { createRecorder }                                = require('./lib/recorder');
@@ -106,6 +107,26 @@ js8stat = createJS8Stat({
   },
 });
 
+/** Does JS8CALL run on this PC, so that its own files can be read? */
+const js8IsLocal = () => config.js8Host === 'localhost' || isLoopbackAddress(config.js8Host);
+
+/**
+ * Bring in reports from JS8CALL's log that arrived while the map was closed or
+ * not connected. Anything already kept is skipped, so it is safe to repeat.
+ */
+async function catchUpFromLog() {
+  const setting = config.js8Log;
+  if (setting === 'off' || (setting === 'auto' && !js8IsLocal())) return;
+  try {
+    const file = setting === 'auto' ? await findDirectedLog() : setting;
+    if (!file) return;
+    const added = js8stat.catchUp(await readDirectedLog(file, Date.now() - records.keepMs));
+    if (added) console.log(`Reports and messages heard earlier, added from ${file}: ${added}`);
+  } catch (err) {
+    console.warn(`Could not read JS8CALL's log: ${err.message}`);
+  }
+}
+
 /** May this browser send (and save) JS8Stat traffic? See the --transmit option. */
 function clientMayTransmit(req) {
   if (config.transmit === 'lan')   return true;
@@ -152,8 +173,7 @@ async function handleClientMessage(ws, mayTransmit, data) {
       reply({ ok: true, routes: js8stat.routes(String(req.target || '')) });
     } else if (req.type === 'CS_JS8_GROUPS') {
       // Groups added in JS8CALL, for the "To" drop-down. Only known when it runs on this PC.
-      const local = config.js8Host === 'localhost' || isLoopbackAddress(config.js8Host);
-      reply({ ok: true, groups: local ? await readJS8CallGroups() : [] });
+      reply({ ok: true, groups: js8IsLocal() ? await readJS8CallGroups() : [] });
     } else if (req.type === 'CS_DELETE') {
       if (!mayTransmit) throw new Error('Records can only be deleted from a browser on the PC running the map');
       reply({ ok: records.remove(Number(req.id)) });
@@ -249,7 +269,8 @@ function connectToJS8Call() {
     console.log('✓  JS8CALL connected');
     js8callConnected = true;
     broadcast({ type: 'CONNECTION_STATUS', connected: true });
-    pollJS8Call();
+    // Once our callsign is known, messages to us in the log can be recognised too.
+    pollJS8Call().then(catchUpFromLog);
     pollTimer = setInterval(pollJS8Call, POLL_INTERVAL);
   });
 
@@ -332,5 +353,6 @@ httpServer.listen(config.webPort, config.webHost, () => {
     console.log('Opening your web browser… (start with --no-open to skip this)');
     openBrowser(url);
   }
+  catchUpFromLog();   // also useful when JS8CALL isn't running
   connectToJS8Call();
 });

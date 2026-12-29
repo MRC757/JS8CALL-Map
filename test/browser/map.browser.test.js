@@ -49,7 +49,7 @@ test('map UI in a real browser', {
   const server  = spawn(process.execPath,
     ['server.js', '--no-open', '--port', String(webPort), '--js8-port', String(js8.port), '--poll-seconds', '2',
      '--data-dir', fs.mkdtempSync(path.join(os.tmpdir(), 'js8map-data-'))],
-    { cwd: ROOT, stdio: 'ignore' });
+    { cwd: ROOT, stdio: 'ignore', env: { ...process.env, JS8MAP_JS8_LOG: 'off' } });   // never this PC's own log
   t.after(() => { server.kill(); });
 
   const page = await launchPage(BROWSER);

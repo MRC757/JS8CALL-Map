@@ -58,7 +58,7 @@ test('records, acks and deletions survive a restart; the file is compacted', (t)
   const b = createRecordStore({ file, now: () => clock });
   assert.equal(b.records.size, 1);
   assert.deepEqual(b.records.get(r1.id).acks, ['W1AW']);
-  assert.equal(fs.readFileSync(file, 'utf8').trim().split('\n').length, 1);   // compacted on load
+  assert.equal(fs.readFileSync(file, 'utf8').trim().split('\n').length, 2);   // compacted on load: the record, and a note of the deleted one
   assert.ok(b.add(statrep({ srId: 'M06' })).id > r2.id, 'ids are never reused');
 
   clock = T0 + 8 * DAY;

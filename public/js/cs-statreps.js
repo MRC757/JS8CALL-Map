@@ -6,11 +6,13 @@ import { escHtml } from './util.js';
 import { selectStation } from './selection.js';
 import { handleMeasureClick } from './measure.js';
 import {
-  cs, settings, on, recordsOf, isMe, STATUS_FIELDS, STATUS_LABELS, STATUS_SHORT, STATUS_NAMES,
+  cs, settings, on, recordsOf, isMe, baseCall, STATUS_FIELDS, STATUS_LABELS, STATUS_SHORT, STATUS_NAMES,
   SCOPES, SCOPE_RADIUS, INCIDENT_TYPES, fmtShort, fmtFull, fmtMHz, lines, sourceCell,
-  openDialog, confirmDialog, confirmAndSend, confirmAndResend, request, transmitBlocker, playSound, toast,
-  deliveryCell, deliveryState, recentlyHearingMe,
+  openDialog, confirmDialog, confirmAndResend, canAcknowledge, confirmAndAcknowledge, request, transmitBlocker, playSound, toast,
+  deliveryCell, deliveryState, recentlyHearingMe, asOf, formName,
 } from './js8stat.js';
+import { F505_SECTIONS, F505_ANSWERS } from './f505.js';
+import { answersOf } from './mcforms.js';
 import { openDraft, isDraft } from './cs-forms.js';
 
 const { gridToLatLon } = globalThis.Grid;
@@ -44,7 +46,7 @@ function rowHtml(r) {
     <td>${fmtMHz(r.freq)}</td>
     <td><a href="#" class="cs-link" data-act="from">${escHtml(r.from)}</a></td>
     <td class="${isMe(r.target) ? 'cs-bold' : ''}">${escHtml(r.target || '')}</td>
-    <td class="cs-center"><a href="#" class="cs-link cs-bold" data-act="locate" title="Show on the map">${escHtml(r.srId || '')}</a></td>
+    <td class="cs-center"><a href="#" class="cs-link cs-bold" data-act="locate" title="Show on the map">${escHtml(r.srId || (r.form ? formName(r) : ''))}</a></td>
     <td class="cs-mono">${escHtml(r.grid || '')}</td>
     <td class="cs-nowrap">${escHtml(scope)}</td>
     ${st.map((v, i) => `<td class="cs-st cs-st-${escHtml(v)}" title="${STATUS_LABELS[i]}: ${STATUS_NAMES[v] || 'Unknown'}"></td>`).join('')}
@@ -83,7 +85,7 @@ function popupHtml(r) {
   return `<div class="cs-pin-card">
       <div class="cs-pin-call">${escHtml(r.from)}</div>
       <table>
-        <tr><td>${isIncident(r) ? 'Type' : 'Scope'}:</td><td>${escHtml(scope)}</td></tr>
+        <tr><td>${isIncident(r) ? 'Type' : r.form ? 'Form' : 'Scope'}:</td><td>${escHtml(r.form ? formName(r) : scope)}</td></tr>
         <tr><td>Freq:</td><td>${r.freq ? fmtMHz(r.freq) + ' MHz' : ''}</td></tr>
         <tr><td>Group:</td><td>${escHtml((r.target || '').replace(/^@/, ''))}</td></tr>
         <tr><td>Date:</td><td>${escHtml(fmtShort(r.utc))}</td></tr>
@@ -98,22 +100,29 @@ function onPinClick(e, r, latlng) {
     .setLatLng(latlng).setContent(popupHtml(r)).openOn(map);
 }
 
+/** The condition a report's pin shows: overall, or for an F!306 (which gives nothing else) power. */
+const pinStatus = r => (r.form === '306' ? r.status[1] : r.status?.[0]) || '4';
+const PIN_RANK = { 3: 3, 2: 2, 1: 1, 4: 0 };
+
 function renderPins(rows) {
   pinLayer.clearLayers();
   pinById.clear();
   if (!settings.showPins) return;
 
-  // The newest report from each station, plus every incident.
-  const seen = new Set();
+  // Each station's report with the newest information, plus every incident.
+  const seen = new Map();   // station → its report to show
   const shown = [];
-  for (const r of rows) {                        // newest first
+  for (const r of [...rows].sort((a, b) => asOf(b) - asOf(a))) {
     if (!r.grid) continue;
     if (isIncident(r)) { if (r.pinned || r.utc > Date.now() - 24 * 3600_000) shown.push(r); continue; }
-    if (seen.has(r.from)) continue;
-    seen.add(r.from);
-    if (settings.hideGreen && r.status?.[0] === '1') continue;
-    shown.push(r);
+    // Working power doesn't cancel an earlier, worse overall report.
+    const newer = seen.get(r.from);
+    if (!newer || (newer.form === '306' && r.form !== '306' && !newer.settled && PIN_RANK[pinStatus(r)] > PIN_RANK[pinStatus(newer.r)])) {
+      seen.set(r.from, { r, form: r.form });
+    } else if (r.form !== '306') newer.settled = true;
   }
+  for (const { r } of seen.values()) if (!settings.hideGreen || pinStatus(r) !== '1') shown.push(r);
+  shown.sort((a, b) => asOf(b) - asOf(a));
 
   const perGrid = new Map();
   for (const r of shown.reverse()) {             // oldest first, so the newest draws on top
@@ -122,7 +131,7 @@ function renderPins(rows) {
     const n = perGrid.get(r.grid) || 0;
     perGrid.set(r.grid, n + 1);
     const latlng = [pos.lat + n * 0.01, pos.lon + n * 0.01];
-    const color = PIN_COLORS[isIncident(r) ? r.type : r.status[0]] || '#000000';
+    const color = PIN_COLORS[isIncident(r) ? r.type : pinStatus(r)] || '#000000';
     let marker;
     if (isIncident(r)) {
       marker = L.marker(latlng, {
@@ -171,6 +180,28 @@ export function locateRecord(id) {
   }, 350);
 }
 
+/**
+ * Where the sender of a record is: the grid in its text ("GR[FM19BL]", "GRID FM19"), else
+ * the station's as heard, else the one in its newest report. '' when none is known.
+ */
+export function gridOfSender(r) {
+  const known = g => (g && gridToLatLon(g) ? g : '');
+  const written = /\bGR(?:\[|ID:?\s+)([A-R]{2}\d{2}(?:[A-X]{2})?)/i.exec(r.text || '')?.[1]?.toUpperCase();
+  if (known(written)) return written;
+  if (r.from === 'UNKNOWN') return '';
+  const reports = [...cs.records.values()].filter(x => (x.kind === 'statrep' || x.kind === 'incident') && x.grid && baseCall(x.from) === baseCall(r.from));
+  return known(stationData.get(r.from)?.grid) || known(reports.sort((a, b) => b.utc - a.utc)[0]?.grid);
+}
+
+/** Centre the map on a station and name it there, even if its pin has expired. */
+export function locateStation(call, grid) {
+  if (stationData.has(call)) selectStation(call);
+  const { lat, lon } = gridToLatLon(grid);
+  map.setView([lat, lon], Math.max(map.getZoom(), 6), { animate: true });
+  L.popup({ className: 'cs-popup', offset: [0, -6], autoPan: false })
+    .setLatLng([lat, lon]).setContent(`<div class="cs-pin-card cs-found"><div class="cs-pin-call">${escHtml(call)}</div>${escHtml(grid)}</div>`).openOn(map);
+}
+
 // ─── Delivery ─────────────────────────────────────────────────────────────────
 
 /** Acknowledgements and delivery advice for the detail window. */
@@ -185,6 +216,20 @@ export function deliveryHtml(r) {
   const hearing = recentlyHearingMe();
   const heard = hearing.length ? `<div class="cs-hint">Reported hearing you in the last 30 min: ${escHtml(hearing.join(', '))}</div>` : '';
   return `<div class="cs-acks">${sent} ${acks}</div>${advice}${heard}`;
+}
+
+/** Every answer of a numbered form, in the form's own words (F!505 by section). */
+function answersHtml(r) {
+  if (r.form !== '505') {
+    return `<div class="cs-answer-list">${answersOf(r).map(([q, a]) => `<div>${escHtml(q)} <b>${escHtml(a)}</b></div>`).join('')}</div>`;
+  }
+  let q = 0;
+  return `<div class="cs-answers">${F505_SECTIONS.map(([section, questions]) => `
+    <section><h4>${section}</h4>${questions.map(([label, answers]) => {
+      const a = r.answers[q++];
+      const [name, color] = F505_ANSWERS[a];
+      return `<div title="${escHtml(answers[3 - a] || 'Unknown or not applicable')}"><span class="cs-chip cs-st-${color}"></span> ${label}: <b>${name}</b></div>`;
+    }).join('')}</section>`).join('')}</div>`;
 }
 
 // ─── Detail window ────────────────────────────────────────────────────────────
@@ -203,10 +248,11 @@ export function openDetail(id) {
     ['Frequency', r.freq ? `${fmtMHz(r.freq)} MHz` : '—'],
     ['Grid', (r.grid || '—') + (r.gridFromStation ? ' (station\'s grid)' : '')],
     [isIncident(r) ? 'Type' : 'Scope', isIncident(r) ? INCIDENT_TYPES[r.type] + (r.pinned ? ' · pinned' : '') : (SCOPES[r.scope] || '—')],
-    ['ID', r.srId || '—'],
+    r.form ? ['Form', formName(r)] : ['ID', r.srId || '—'],
+    ...(r.prepared ? [['Prepared (UTC)', fmtShort(asOf(r))]] : []),
+    ...(r.state || r.place ? [['Area', [r.place, r.state].filter(Boolean).join(', ')]] : []),
     ['Source', srcTip],
   ];
-  const canAck = !isMe(r.from) && r.from !== 'UNKNOWN' && r.source === 'rf' && r.srId;
   const blocker = transmitBlocker();
   const dlg = openDialog({
     title: `${isIncident(r) ? `Incident (${INCIDENT_TYPES[r.type]})` : 'Status Report'} — ${r.from}`,
@@ -214,6 +260,7 @@ export function openDetail(id) {
     body: `
       <div class="cs-info">${info.map(([k, v]) => `<div><span>${k}</span><b>${escHtml(v)}</b></div>`).join('')}</div>
       ${isIncident(r) ? '' : `<div class="cs-tiles">${tiles}</div>`}
+      ${r.form && r.form !== '104' ? answersHtml(r) : ''}
       <div class="cs-remarks-box">${lines(r.remarks).filter(Boolean).map(escHtml).join('<br>') || '<i>No remarks</i>'}</div>
       ${deliveryHtml(r)}`,
     buttons: [
@@ -230,11 +277,9 @@ export function openDetail(id) {
         action: async () => { if (!await confirmAndResend(r)) return false; } }] : []),
       ...(isDraft(r) ? [{ label: 'Edit / Send', color: 'blue', id: 'edit', title: 'Reopen this saved draft to change or transmit it',
         action: () => { openDraft(r); } }] : []),
-      ...(canAck ? [{ label: 'Acknowledge', color: 'blue', disabled: !!blocker, title: blocker || 'Send an RRSR acknowledgement',
-        action: async () => {
-          const res = await confirmAndSend('ack', { target: r.target, call: r.from, srId: r.srId, speed: settings.speed });
-          if (!res) return false;
-        } }] : []),
+      ...(canAcknowledge(r) ? [{ label: 'Acknowledge', color: 'blue', disabled: !!blocker, id: 'ack',
+        title: blocker || (r.srId ? 'Send an RRSR acknowledgement' : `Send ${r.from} ACK F!${r.form}`),
+        action: async () => { if (!await confirmAndAcknowledge(r)) return false; } }] : []),
     ],
   });
   return dlg;

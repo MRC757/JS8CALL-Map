@@ -42,7 +42,7 @@ test('JS8Stat view in a real browser', {
   const server  = spawn(process.execPath,
     ['server.js', '--no-open', '--port', String(webPort), '--js8-port', String(js8.port), '--poll-seconds', '2', '--data-dir', dataDir],
     // JS8CALL's settings file (its groups) comes from the test, not from this PC
-    { cwd: ROOT, stdio: 'ignore', env: { ...process.env, LOCALAPPDATA: dataDir, XDG_CONFIG_HOME: dataDir } });
+    { cwd: ROOT, stdio: 'ignore', env: { ...process.env, LOCALAPPDATA: dataDir, XDG_CONFIG_HOME: dataDir, JS8MAP_JS8_LOG: 'off' } });
   t.after(() => { server.kill(); });
 
   const page = await launchPage(BROWSER);
@@ -113,6 +113,27 @@ test('JS8Stat view in a real browser', {
     if (process.env.SCREENSHOT_DIR) await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'rings.png'));
     for (const id of [9001, 9002]) await ev(`js8map.handleServerMsg({ type: 'CS_REMOVE', id: ${id} })`);
     assert.equal(await ev(ringed('KE8UNW')), false);
+  });
+
+  await t.test('a message window finds its sender on the map', async () => {
+    const inject = (id, from, text) => ev(`js8map.handleServerMsg(${JSON.stringify({ type: 'CS_RECORD',
+      record: { id, kind: 'message', from, target: '@SITREP', msgId: '', text, utc: at, source: 'rf' } })})`);
+    const open = async cs => {
+      await page.waitFor(`document.querySelector('#cs-message-table tbody')?.textContent.includes('${cs}')`);
+      await ev(`[...document.querySelectorAll('#cs-message-table tbody tr[data-id]')].find(r => r.children[3].textContent === '${cs}').querySelector('.cs-msg').click()`);
+      await page.waitFor(`document.querySelector('.cs-btn[data-id="locate"]')`);
+    };
+    await inject(9003, 'K5GONE', 'F!104 100 ST[WV] GR[FM19BL] #L1T2');   // not among the stations heard
+    await open('K5GONE');
+    await click('.cs-btn[data-id="locate"]');
+    await page.waitFor(`document.querySelector('.leaflet-popup .cs-found')?.textContent === 'K5GONEFM19BL'`);
+    await sleep(600);
+    if (process.env.SCREENSHOT_DIR) await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'locate.png'));
+    await inject(9004, 'K5WHERE', 'GOOD MORNING ALL STATIONS');
+    await open('K5WHERE');
+    assert.equal(await ev(`document.querySelector('.cs-btn[data-id="locate"]').disabled`), true);
+    await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+    for (const id of [9003, 9004]) await ev(`js8map.handleServerMsg({ type: 'CS_REMOVE', id: ${id} })`);
   });
 
   await t.test('detail window shows all twelve conditions', async () => {
@@ -381,6 +402,171 @@ test('JS8Stat view in a real browser', {
     await page.waitFor(`${row}?.querySelector('.cs-dlv-waiting')`);
     directed('K9RLY', 'W1AW', 'W1AW> ACK *DE* N0FAR');
     await page.waitFor(`${row}?.querySelector('.cs-dlv-acked')`);
+  });
+
+  await t.test('F!104 and F!505 reports: table, pins, details and the status board', async () => {
+    const pins = await ev(`document.querySelectorAll('path.cs-statrep-dot').length`);
+    directed('KE8UNW', '@SITREP', '@SITREP MSG F!104 2E0 ST[WV] GR[FM19BL] ROADS FLOODED ♢');
+    directed('KN4AM', '@SITREP', '@SITREP F!505 33333333333333333333333333323330 ST[FL] GR[EL99HC] CT[VOLUSIA] ♢');
+    await page.waitFor(`document.querySelectorAll('path.cs-statrep-dot').length === ${pins + 2}`);
+    const row = cs => `[...document.querySelectorAll('#cs-statrep-table tbody tr[data-id]')].find(r => r.children[3].textContent === '${cs}')`;
+    assert.equal(await ev(`${row('KE8UNW')}.children[5].textContent`), 'F!104');
+    assert.match(await ev(`${row('KE8UNW')}.children[8].className`), /cs-st-2/);
+
+    await ev(`${row('KN4AM')}.querySelector('.cs-remarks').click()`);
+    await page.waitFor(`document.querySelectorAll('.cs-answers section div').length === 32`);
+    assert.match(await ev(`document.querySelector('.cs-answers').textContent`), /Crime: Degraded.*Controlling authority: Critical/s);
+    if (process.env.SCREENSHOT_DIR) await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'f505.png'));
+    await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+
+    await menu('View', '[data-action="board"]');
+    await page.waitFor(`document.querySelector('.cs-board tbody tr[data-id]')`);
+    const board = cs => ev(`[...document.querySelectorAll('.cs-board tbody tr')].find(r => r.children[1]?.textContent === '${cs}')?.textContent.replace(/\\s+/g, ' ') || ''`);
+    assert.match(await board('KE8UNW'), /Yellow.*FM19BL.*Overall.*Situation report active \(F!304\).*F!104/);
+    assert.match(await board('KN4AM'), /Green.*Civil.*Crime.*F!505/);
+    assert.match(await ev(`document.querySelector('.cs-dialog textarea').value`), /^STATUS SUMMARY .*KN4AM EL99HC \([^)]*\): CIVIL RED, CRIME YELLOW$/ms);
+    if (process.env.SCREENSHOT_DIR) await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'board.png'));
+    // A new report updates the open board; "Problems only" hides stations without any
+    directed('K7OK', '@SITREP', '@SITREP F!104 100 GR[CN87] ♢');
+    await page.waitFor(`[...document.querySelectorAll('.cs-board tbody tr')].some(r => r.children[1].textContent === 'K7OK')`);
+    await click('.cs-board-check input');
+    assert.equal(await board('K7OK'), '');
+    await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+  });
+
+  await t.test('F!104 and F!505 forms: filled in, confirmed, sent exactly as shown', async () => {
+    const setVal = (sel, v) => ev(`(() => { const e = document.querySelector('.cs-dialog ' + ${JSON.stringify(sel)}); e.value = ${JSON.stringify(v)};
+      e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const lastTx = () => js8.sent.filter(q => q.type === 'TX.SEND_MESSAGE').at(-1)?.value;
+    const send = async () => {
+      await click('.cs-btn[data-id="tx"]');
+      await page.waitFor(`document.querySelectorAll('.cs-dialog').length === 2`);
+      const shown = await ev(`document.querySelector('.cs-confirm-text').textContent`);
+      await sleep(5200);   // the server spaces transmissions 5 s apart
+      await click('.cs-btn[data-id="yes"]');
+      await page.waitFor(`document.querySelectorAll('.cs-dialog').length === 0`);
+      assert.equal(lastTx(), shown);
+      return shown;
+    };
+    await menu('Transmit', '[data-action="f104"]');
+    await page.waitFor(`document.querySelector('.cs-dialog [name="overall"]')`);
+    await setVal('[name="target"]', '@SITREP');
+    await setVal('[name="state"]', 'ct');
+    await page.waitFor(`document.querySelector('.cs-dialog .cs-airtime')?.textContent.includes('Choose the overall condition')`);
+    await setVal('[name="overall"]', '2');
+    if (process.env.SCREENSHOT_DIR) await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'form104.png'));
+    assert.match(await send(), /^@SITREP F!104 200 ST\[CT\] GR\[FN31PR\] #[A-L][A-Z0-4][A-X][A-Z0-3]$/);
+    // An ACK from a station in the group is credited to the report
+    js8.emit({ type: 'RX.DIRECTED', value: 'W1AW ACK F!104', params: { FROM: 'K4ABC', TO: 'W1AW', TEXT: 'W1AW ACK F!104 ♢', UTC: Date.now(), SNR: -9 } });
+    await page.waitFor(`[...js8map.js8stat.records.values()].some(r => r.form === '104' && r.source === 'sent' && r.acks.includes('K4ABC'))`);
+
+    await menu('Transmit', '[data-action="f505"]');
+    await page.waitFor(`document.querySelectorAll('.cs-f505 select').length === 32`);
+    assert.equal(await ev(`document.querySelector('.cs-dialog [name="state"]').value`), 'CT');   // remembered
+    await click('[data-act="all-3"]');
+    await setVal('[data-q="27"]', '2');
+    await setVal('[name="place"]', 'Hartford');
+    await page.waitFor(`/frames/.test(document.querySelector('.cs-dialog .cs-airtime')?.textContent)`);
+    if (process.env.SCREENSHOT_DIR) await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'form505.png'));
+    // Saved first, then reopened from the draft with every answer kept
+    await ev(`[...document.querySelectorAll('.cs-dialog .cs-btn')].find(b => b.textContent === 'Save Only').click()`);
+    await page.waitFor(`document.querySelectorAll('.cs-dialog').length === 0`);
+    await page.waitFor(`[...js8map.js8stat.records.values()].some(r => r.form === '505' && r.source === 'saved')`);
+    await page.waitFor(`document.querySelector('#cs-statrep-table .cs-src-saved')`);
+    await ev(`document.querySelector('#cs-statrep-table .cs-src-saved').click()`);
+    await click('.cs-btn[data-id="edit"]');
+    await page.waitFor(`document.querySelectorAll('.cs-f505 select').length === 32 && document.querySelectorAll('.cs-dialog').length === 1`);
+    assert.match(await send(), /^@SITREP F!505 3{27}23333 ST\[CT\] GR\[FN31PR\] CT\[HARTFORD\] #\w{4}$/);
+    await page.waitFor(`[...js8map.js8stat.records.values()].filter(r => r.form === '505' && r.from === 'W1AW').map(r => r.source).join() === 'sent'`);
+  });
+
+  await t.test('F!305 and F!306 received; a request for F!304 opens the form; F!104 offers the others', async () => {
+    const shot = name => process.env.SCREENSHOT_DIR && page.screenshot(path.join(process.env.SCREENSHOT_DIR, name));
+    const setVal = (sel, v) => ev(`(() => { const e = document.querySelector('.cs-dialog ' + ${JSON.stringify(sel)}); e.value = ${JSON.stringify(v)};
+      e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const lastTx = () => js8.sent.filter(q => q.type === 'TX.SEND_MESSAGE').at(-1)?.value;
+    const send = async left => {
+      await click('.cs-btn[data-id="tx"]');
+      await page.waitFor(`document.querySelector('.cs-confirm-text')`);
+      const shown = await ev(`document.querySelector('.cs-confirm-text').textContent`);
+      await sleep(5200);
+      await click('.cs-btn[data-id="yes"]');
+      // The form closes once it is sent; the offer of other forms, if any, takes its place
+      await page.waitFor(`document.querySelectorAll('.cs-dialog').length === ${left} && !document.querySelector('.cs-dialog [name="target"], .cs-confirm-text')`);
+      assert.equal(lastTx(), shown);
+      return shown;
+    };
+    const row = (table, cs) => `[...document.querySelectorAll('#${table} tbody tr[data-id]')].find(r => r.children[3].textContent === '${cs}')`;
+
+    directed('KN4WX', '@SITREP', '@SITREP MSG F!305 3B12 DS[ICE STORM] ST[SE REGION] GR[EM73] AI[NET AT 2100] ♢');
+    await page.waitFor(`document.querySelector('.cs-alert-title')?.textContent === 'ICE STORM'`);
+    assert.match(await ev(`document.getElementById('cs-alert').textContent`), /F!305.*NET AT 2100.*SE REGION · EM73.*Currently happening.*Usually Reliable.*Confirmed/s);
+    assert.equal(await ev(`document.querySelectorAll('.cs-alert-pin').length`), 1);
+    await shot('alert305.png');
+    await click('#cs-alert [data-act="close"]');
+    await ev(`document.querySelector('.cs-alert-pin').click()`);
+    assert.equal(await ev(`document.getElementById('cs-alert').classList.contains('hidden')`), false);
+    await click('#cs-alert [data-act="close"]');
+
+    directed('KN4PWR', '@SITREP', '@SITREP MSG F!306 83 ST[GA] GR[EM84] CT[ATHENS] ♢');
+    await page.waitFor(row('cs-statrep-table', 'KN4PWR'));
+    assert.match(await ev(`${row('cs-statrep-table', 'KN4PWR')}.children[9].className`), /cs-st-3/);
+    await ev(`${row('cs-statrep-table', 'KN4PWR')}.querySelector('.cs-remarks').click()`);
+    await page.waitFor(`document.querySelector('.cs-answer-list')`);
+    assert.match(await ev(`document.querySelector('.cs-answer-list').textContent`), /Total power failure.*72hrs.*charging available/);
+    await shot('ack306.png');
+    await click('.cs-btn[data-id="ack"]');
+    await page.waitFor(`document.querySelector('.cs-confirm-text')?.textContent === 'KN4PWR ACK F!306'`);
+    await sleep(5200);   // the server spaces transmissions 5 s apart
+    await click('.cs-btn[data-id="yes"]');
+    await page.waitFor(`[...js8map.js8stat.records.values()].some(r => r.from === 'KN4PWR' && r.acks?.includes('W1AW'))`);
+    await page.waitFor(`document.querySelectorAll('.cs-dialog').length === 0`);
+    assert.equal(lastTx(), 'KN4PWR ACK F!306');
+
+    directed('K9ASK', 'W1AW', 'W1AW E? F!304 ♢');
+    await page.waitFor(row('cs-message-table', 'K9ASK'));
+    await ev(`${row('cs-message-table', 'K9ASK')}.querySelector('.cs-msg').click()`);
+    await click('.cs-btn[data-id="request"]');
+    await page.waitFor(`document.querySelectorAll('.cs-questions select').length === 8`);
+    assert.equal(await ev(`document.querySelector('.cs-dialog [name="target"]').value`), 'K9ASK');
+    await click('[data-act="all-yes"]');
+    await setVal('[data-q="5"]', '4');
+    await shot('form304.png');
+    assert.match(await send(0), /^K9ASK F!304 11111411 ST\[CT\] GR\[FN31PR\] #\w{4}$/);
+
+    await menu('Transmit', '[data-action="f104"]');
+    await setVal('[name="target"]', '@SITREP');
+    await setVal('[name="overall"]', '3');
+    await setVal('[name="report"]', 'P');
+    await setVal('[name="alert"]', 'E');
+    assert.match(await send(1), /F!104 3PE /);
+    // An ACK naming a form goes to that form, not to whatever was sent last
+    js8.emit({ type: 'RX.DIRECTED', value: 'W1AW ACK F!505', params: { FROM: 'K4ABC', TO: 'W1AW', TEXT: 'W1AW ACK F!505 ♢', UTC: Date.now(), SNR: -9 } });
+    await page.waitFor(`[...js8map.js8stat.records.values()].some(r => r.form === '505' && r.source === 'sent' && r.acks.includes('K4ABC'))`);
+    assert.equal(await ev(`[...js8map.js8stat.records.values()].some(r => r.answers === '3PE' && r.acks.length)`), false);
+    await shot('offer.png');
+    await click('.cs-btn[data-id="open-306"]');
+    await page.waitFor(`document.querySelectorAll('.cs-dialog').length === 1 && document.querySelectorAll('.cs-dialog [data-q]').length === 2`);
+    await setVal('[data-q="0"]', '4');
+    await setVal('[data-q="1"]', '2');
+    await shot('form306.png');
+    assert.match(await send(1), /^@SITREP F!306 42 ST\[CT\] GR\[FN31PR\] CT\[HARTFORD\] #\w{4}$/);
+    await click('.cs-btn[data-id="open-305"]');          // the other one is still offered
+    await page.waitFor(`document.querySelectorAll('.cs-dialog').length === 1 && document.querySelectorAll('.cs-dialog [data-q]').length === 4`);
+    await setVal('[name="title"]', 'Ice storm');
+    await setVal('[name="place"]', 'New England');
+    for (const [i, v] of ['2', 'A', '1', '0'].entries()) await setVal(`[data-q="${i}"]`, v);
+    assert.equal(await ev(`document.querySelector('.cs-dialog [name="asMsg"]').checked`), false);
+    await click('.cs-dialog [name="asMsg"]');   // kept in the draft, and sent as MSG below
+    await shot('form305.png');
+    // Saved, then reopened from the alert panel with everything kept
+    await ev(`[...document.querySelectorAll('.cs-dialog .cs-btn')].find(b => b.textContent === 'Save Only').click()`);
+    await page.waitFor(`document.querySelectorAll('.cs-dialog').length === 0 && document.querySelector('#cs-alert [data-act="edit"]')`);
+    await click('#cs-alert [data-act="edit"]');
+    await page.waitFor(`document.querySelectorAll('.cs-dialog [data-q]').length === 4`);
+    assert.match(await send(0), /^@SITREP MSG F!305 2A10 DS\[ICE STORM\] ST\[NEW ENGLAND\] #\w{4}$/);
+    await page.waitFor(`[...js8map.js8stat.records.values()].filter(r => r.form === '305' && r.from === 'W1AW').map(r => r.source).join() === 'sent'`);
+    await click('#cs-alert [data-act="close"]');
   });
 
   await t.test('group roster: reported, heard without a report, and silent stations', async () => {

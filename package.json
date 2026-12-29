@@ -1,6 +1,6 @@
 {
   "name": "js8call-map",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Interactive Maidenhead grid map for JS8CALL operator locations",
   "main": "server.js",
   "bin": "server.js",

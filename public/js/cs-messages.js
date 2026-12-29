@@ -7,8 +7,8 @@ import {
   cs, settings, on, recordsOf, isMe, fmtShort, fmtFull, fmtMHz, fmtSnr, lines, sourceCell,
   openDialog, confirmDialog, confirmAndResend, request, playSound, transmitBlocker, deliveryCell, deliveryState,
 } from './js8stat.js';
-import { deliveryHtml } from './cs-statreps.js';
-import { openMessageForm, openDraft, isDraft } from './cs-forms.js';
+import { deliveryHtml, gridOfSender, locateStation } from './cs-statreps.js';
+import { openMessageForm, openDraft, isDraft, openMine, canOpenForm } from './cs-forms.js';
 
 // ─── Messages table ───────────────────────────────────────────────────────────
 
@@ -61,6 +61,7 @@ function openMessage(id) {
   const r = cs.records.get(id);
   if (!r) return;
   const [, srcTip] = sourceCell(r);
+  const grid = gridOfSender(r);
   const replyTo = r.target && r.target.startsWith('@') ? r.target : r.from;
   openDialog({
     title: `Message — ${r.from}`,
@@ -75,14 +76,19 @@ function openMessage(id) {
         <div><span>Source</span><b>${escHtml(srcTip)}${r.rfi === 1 ? ' · request for information' : r.rfi === 2 ? ' · reply' : ''}</b></div>
       </div>
       <div class="cs-remarks-box">${lines(r.text).map(escHtml).join('<br>')}</div>
+      ${r.request && !isMe(r.from) ? `<div class="cs-hint">${escHtml(r.from)} asks for your F!${escHtml(r.request)} report. Nothing is sent unless you send it.</div>` : ''}
       ${r.source === 'sent' ? deliveryHtml(r) + (r.ackExpected || r.acks?.length ? ''
         : '<div class="cs-hint">Stations in the group may acknowledge this, but are not required to.</div>') : ''}`,
     buttons: [
       { label: 'Close', color: 'gray' },
+      ...(r.request && !isMe(r.from) && canOpenForm(r.request) ? [{ label: `Fill In F!${r.request}`, color: 'green', id: 'request',
+        action: () => { openMine(r.request, r.from); } }] : []),
       { label: 'Delete', color: 'red', action: async () => {
         if (!await confirmDialog({ title: 'Delete message', html: '<p>Delete this message from the map?</p>', yes: 'Delete', yesColor: 'red' })) return false;
         await request({ type: 'CS_DELETE', id: r.id });
       } },
+      { label: 'Show on Map', color: 'cyan', id: 'locate', disabled: !grid,
+        title: grid ? `Show ${r.from} at ${grid}` : `No grid square is known for ${r.from}`, action: () => locateStation(r.from, grid) },
       ...(r.source === 'sent' && r.wire ? [{ label: 'Resend', color: 'cyan', id: 'resend', disabled: !!transmitBlocker(),
         title: transmitBlocker() || 'Send the same message again (same ID)',
         action: async () => { if (!await confirmAndResend(r)) return false; } }] : []),

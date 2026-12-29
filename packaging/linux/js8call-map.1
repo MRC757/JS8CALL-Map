@@ -70,6 +70,15 @@ Where JS8Stat records are saved (default
 .BI \-\-keep\-days " n"
 Keep JS8Stat records for this many days (default 7).
 .TP
+.BI \-\-js8\-log " file"
+JS8CALL's
+.IR DIRECTED.TXT ,
+read (never changed) for reports heard while the map was closed. The default,
+.BR auto ,
+finds it when JS8CALL runs on this computer;
+.B off
+does not read it.
+.TP
 .BI \-\-config " file"
 Read settings from this file instead of the usual locations.
 .TP
@@ -108,6 +117,7 @@ Each option can also be set with an environment variable:
 .BR JS8MAP_TTL_MINUTES ,
 .BR JS8MAP_MAX_MESSAGES ,
 .BR JS8MAP_OPEN ,
+.BR JS8MAP_JS8_LOG ,
 .BR JS8MAP_RECORD ,
 .BR JS8MAP_TRANSMIT ,
 .BR JS8MAP_DATA_DIR ,

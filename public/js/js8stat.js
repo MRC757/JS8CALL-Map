@@ -20,7 +20,7 @@ export const ALERT_COLORS  = { 1: ['Yellow', '#e8e800', '#000000'], 2: ['Orange'
                                3: ['Red', '#dc3545', '#ffffff'],    4: ['Black', '#000000', '#ffffff'] };
 export const SPEEDS        = [['', 'Current'], ['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast'],
                               ['turbo', 'Turbo'], ['ultra', 'Ultra']];
-export const LIMITS        = { remarks: 500, alertTitle: 20, alertMessage: 195, message: 500, incident: 500 };
+export const LIMITS        = { remarks: 500, alertTitle: 20, alertMessage: 195, message: 500, incident: 500, comment: 120, place: 40, describe: 60 };
 
 const HOUR_LETTERS = 'ABCDEFGHIJKLMNPQRSTUVWXY';
 /** Time-based record ID, e.g. 14:47 UTC → "P47" (the server uses the same rule). */
@@ -50,6 +50,10 @@ export function fmtShort(ms) {
 export const fmtFull = ms => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 export const fmtMHz  = hz => (hz ? (hz / 1e6).toFixed(3) : '');
 export const fmtSnr  = snr => (Number.isFinite(snr) ? (snr > 0 ? '+' : snr < 0 ? '-' : '+') + pad(Math.abs(snr)) : '');
+/** When a report's information dates from: F! forms say when they were prepared, and may be repeated for days. */
+export const asOf = r => (r.prepared && r.prepared < r.utc ? r.prepared : r.utc);
+/** "F!104", "StatRep" or "Incident". */
+export const formName = r => (r.form ? `F!${r.form}` : r.kind === 'incident' ? 'Incident' : 'StatRep');
 /** Stored text uses "||" for line breaks. */
 export const lines   = t => String(t || '').split('||').map(s => s.trim());
 
@@ -57,9 +61,10 @@ export const lines   = t => String(t || '').split('||').map(s => s.trim());
 export function sourceCell(rec) {
   if (rec.source === 'saved') return ['cs-src-saved', 'Saved only (not transmitted)'];
   if (rec.source === 'sent')  return ['cs-src-sent', 'Transmitted from this station'];
-  if (!Number.isFinite(rec.snr)) return ['cs-src-unknown', 'Heard on the air'];
+  const log = rec.log ? ', from JS8CALL\'s log' : '';
+  if (!Number.isFinite(rec.snr)) return ['cs-src-unknown', `Heard on the air${log}`];
   const cls = rec.snr >= -5 ? 'cs-snr-good' : rec.snr >= -16 ? 'cs-snr-fair' : 'cs-snr-poor';
-  return [cls, `RF SNR ${rec.snr}`];
+  return [cls, `RF SNR ${rec.snr}${log}`];
 }
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -88,6 +93,8 @@ const DEFAULT_SETTINGS = {
   sounds:     false,
   speed:      '',
   lastTarget: '',
+  formState:  '',      // state and county last used in the F! forms
+  formPlace:  '',
   recentTargets: [],   // groups and callsigns sent to, newest first
   topH:       230,     // StatRep panel height, px
   sideW:      480,     // messages/feed column width, px
@@ -158,6 +165,7 @@ export const recordsOf = (...kinds) =>
  */
 export function isFormatted(rec) {
   if (rec.source === 'saved') return false;   // never went on the air
+  if (rec.request) return false;   // asking for a form isn't sending one
   return rec.kind !== 'message' || !!rec.msgId || /\bF!\d{3}\b/i.test(rec.text || '');
 }
 
@@ -237,7 +245,7 @@ export function csHandle(msg) {
   switch (msg.type) {
     case 'CS_RECORD':
       cs.records.set(msg.record.id, msg.record);
-      emit('record', { record: msg.record, isNew: true });
+      emit('record', { record: msg.record, isNew: !msg.quiet });   // quiet: read from JS8CALL's log
       return true;
     case 'CS_UPDATE':
       cs.records.set(msg.record.id, msg.record);
@@ -371,6 +379,13 @@ export async function confirmAndSend(form, data) {
   toast('Transmitted — JS8CALL is sending it now');
   return res;
 }
+
+/** Can this heard report be acknowledged: with an RRSR naming its ID, or for an F! form an ACK with its number. */
+export const canAcknowledge = r => r.source === 'rf' && !isMe(r.from) && r.from !== 'UNKNOWN' && !!(r.srId || r.form);
+
+/** Acknowledge a report, after showing the text and asking. */
+export const confirmAndAcknowledge = r => confirmAndSend('ack',
+  { target: r.target, call: r.from, srId: r.srId, recordId: r.id, form: r.form, speed: settings.speed });
 
 /** Resend one of our transmitted records unchanged, after showing it and asking. */
 export async function confirmAndResend(rec) {

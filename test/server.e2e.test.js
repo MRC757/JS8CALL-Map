@@ -15,6 +15,9 @@ const os   = require('os');
 
 const ROOT = path.join(__dirname, '..');
 
+// The servers started here must not read this PC's own JS8CALL log.
+process.env.JS8MAP_JS8_LOG = 'off';
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const s = net.createServer().listen(0, '127.0.0.1', () => {

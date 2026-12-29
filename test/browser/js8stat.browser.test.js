@@ -115,6 +115,41 @@ test('JS8Stat view in a real browser', {
     assert.equal(await ev(ringed('KE8UNW')), false);
   });
 
+  await t.test('the ring stays as long as the report is kept, also without a station pin', async () => {
+    const server  = msg => ev(`js8map.handleServerMsg(${JSON.stringify(msg)})`);
+    const ringed  = cs => `document.querySelector('.station-marker[title="${cs}"]')?.classList.contains('js8stat-sender')`;
+    const rings   = `document.querySelectorAll('.leaflet-statrep-pane path.cs-sender-ring').length`;
+    const station = (callsign, grid) => server({ type: 'STATION_UPDATE', station: { callsign, grid, snr: -9, lastHeard: Date.now() } });
+    const old = Date.now() - 5 * 3600_000;   // long after a station expires
+    const record = (id, from, fields) => server({ type: 'CS_RECORD', quiet: true, record: { id, from, target: '@SITREP', utc: old, source: 'rf', acks: [], ...fields } });
+    const form = { kind: 'statrep', form: '104', answers: '100', scope: '', srId: '', status: '144444444444', remarks: '' };
+
+    await station('K5LATE', 'EM23');
+    await station('K5TAIL', 'EM40');
+    await station('K5CHAT', 'EM52');
+    await record(9101, 'K5LATE', { ...form, grid: 'EM23GQ' });
+    await record(9102, 'K5TAIL', { kind: 'message', msgId: '', text: '[LA] GR[EM40UP] #L2BO' });   // its start was lost
+    await record(9103, 'K5CHAT', { kind: 'message', msgId: '', text: 'NEED WATER AND FUEL #HELP' });
+    assert.equal(await ev(ringed('K5LATE')), true);
+    assert.equal(await ev(ringed('K5TAIL')), true);
+    assert.equal(await ev(ringed('K5CHAT')), false);
+    await sleep(100);
+    assert.equal(await ev(rings), 0, 'stations on the map have the ring on their own pin');
+
+    await record(9104, 'K5AWAY', { ...form, grid: 'FM19BL' });   // not among the stations heard
+    await page.waitFor(`${rings} === 1`);
+    assert.equal(await ev(`getComputedStyle(document.querySelector('path.cs-sender-ring')).stroke`), 'rgb(230, 0, 126)');
+    if (process.env.SCREENSHOT_DIR) { await ev(`void js8map.map.setView([36, -88], 5, { animate: false })`); await sleep(500); await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'rings-kept.png')); }
+    await station('K5AWAY', 'FM19');                             // heard again: the ring moves to its pin
+    await page.waitFor(`${rings} === 0 && ${ringed('K5AWAY')}`);
+    await server({ type: 'STATION_EXPIRED', callsign: 'K5AWAY' });
+    await page.waitFor(`${rings} === 1`);
+
+    for (const id of [9101, 9102, 9103, 9104]) await server({ type: 'CS_REMOVE', id });
+    for (const callsign of ['K5LATE', 'K5TAIL', 'K5CHAT']) await server({ type: 'STATION_EXPIRED', callsign });
+    await page.waitFor(`${rings} === 0`);
+  });
+
   await t.test('a message window finds its sender on the map', async () => {
     const inject = (id, from, text) => ev(`js8map.handleServerMsg(${JSON.stringify({ type: 'CS_RECORD',
       record: { id, kind: 'message', from, target: '@SITREP', msgId: '', text, utc: at, source: 'rf' } })})`);

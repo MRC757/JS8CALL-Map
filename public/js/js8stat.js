@@ -159,29 +159,26 @@ export function passesFilter(rec, now = Date.now()) {
 export const recordsOf = (...kinds) =>
   [...cs.records.values()].filter(r => kinds.includes(r.kind) && passesFilter(r)).sort((a, b) => b.utc - a.utc);
 
+// How an F! form ends, e.g. "GR[EM40UP] #L2BO": still there when its start was lost on the air.
+const FORM_END = /\[[^\]]*\].*#[A-L][A-Z0-4][A-X][A-Z0-3]$/i;
+
 /**
  * Was this record transmitted in a JS8Stat format? Plain group chat is also
- * kept as a 'message' record, but has neither an ID nor an F! form code.
+ * kept as a 'message' record, but has neither an ID nor (part of) an F! form.
  */
 export function isFormatted(rec) {
   if (rec.source === 'saved') return false;   // never went on the air
   if (rec.request) return false;   // asking for a form isn't sending one
-  return rec.kind !== 'message' || !!rec.msgId || /\bF!\d{3}\b/i.test(rec.text || '');
+  return rec.kind !== 'message' || !!rec.msgId || /\bF!\d{3}\b/i.test(rec.text || '') || FORM_END.test(rec.text || '');
 }
 
-let formattedAt = null;   // base callsign → time of its newest formatted record; null = rebuild
-for (const event of ['reset', 'record', 'remove']) on(event, () => { formattedAt = null; });
+let senders = null;   // base callsigns with a formatted record; null = rebuild
+for (const event of ['reset', 'record', 'remove']) on(event, () => { senders = null; });
 
-/** Has this station sent a JS8Stat-formatted message within the station expiry time? */
-export function sentFormatted(call, now = Date.now()) {
-  if (!formattedAt) {
-    formattedAt = new Map();
-    for (const r of cs.records.values()) {
-      const key = baseCall(r.from);
-      if (isFormatted(r) && r.utc > (formattedAt.get(key) || 0)) formattedAt.set(key, r.utc);
-    }
-  }
-  return now - (formattedAt.get(baseCall(call)) || 0) < state.ttlMs;
+/** Has this station sent a JS8Stat-formatted message? True for as long as the record is kept. */
+export function sentFormatted(call) {
+  senders ||= new Set([...cs.records.values()].filter(isFormatted).map(r => baseCall(r.from)));
+  return senders.has(baseCall(call));
 }
 
 /** Can this browser transmit right now? Returns '' if so, otherwise the reason. */

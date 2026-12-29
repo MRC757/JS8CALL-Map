@@ -384,11 +384,13 @@ dividers to resize the panels.
   condition, with a halo sized by scope (My QTH → Region). Incidents are rings. An `F!306` pin shows
   the power condition, unless the station's last overall report was worse.
   A station heard without a grid square takes the grid from its own report.
-- **Magenta ring** — a station pin gets a magenta ring when that station has sent a
-  JS8Stat-formatted message (status report, incident, alert, message with an ID, or an
-  `F!` form such as `F!104`) within the station expiry time (1 hour by default). Plain
-  JS8CALL traffic, including ordinary group chat, gets no ring. The ring sits outside
-  the blue "hears you" ring when a station has both.
+- **Magenta ring** — marks every station that has sent a JS8Stat-formatted message: a status
+  report, incident, alert, message with an ID, or an `F!` form such as `F!104`, even one
+  whose start was lost on the air. The ring stays for as long as the record is kept (7 days
+  by default, or until you delete it). When the station hasn't been heard for a while and
+  its own pin is gone, the ring is drawn round its report instead. Plain JS8CALL traffic,
+  including ordinary group chat, gets no ring. The ring sits outside the blue "hears you"
+  ring when a station has both.
 - **Messages** (right) — group messages and messages addressed to you.
   **FILTER** opens a filter box per column. Click a message to open it; **Show on Map**
   finds its sender, even one no longer listed, if its grid square is known.

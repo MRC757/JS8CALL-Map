@@ -698,6 +698,7 @@ body {
   box-shadow: 0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent), 0 0 8px rgba(255,255,255,0.45);
 }
 /* Sent a JS8Stat-formatted message: magenta ring, outside any "hears you" ring */
+.cs-sender-ring { stroke: #e6007e; }   /* the same ring round a report whose station is no longer on the map */
 .station-marker.js8stat-sender::after {
   content: '';
   position: absolute;

@@ -4,6 +4,7 @@ import { map } from './map.js';
 import { state, stationData } from './state.js';
 import { escHtml } from './util.js';
 import { selectStation } from './selection.js';
+import { isOnMap } from './markers.js';
 import { handleMeasureClick } from './measure.js';
 import {
   cs, settings, on, recordsOf, isMe, baseCall, STATUS_LABELS, STATUS_SHORT, STATUS_NAMES,
@@ -148,6 +149,11 @@ function renderPins(rows) {
         fillOpacity: 0.22, opacity: 0, interactive: false }).addTo(pinLayer);
       marker = L.circleMarker(latlng, { pane: 'statrepPane', radius: 4, color, fillColor: color,
         fillOpacity: 1, opacity: 0, weight: 1, className: 'cs-statrep-dot' });
+    }
+    // The ring marking senders is on the station's own pin; without one, it goes round the report.
+    if (r.source === 'rf' && !isMe(r.from) && !isOnMap(r.from)) {
+      L.circleMarker(latlng, { pane: 'statrepPane', radius: 11.5, weight: 3, fill: false, interactive: false,
+        className: 'cs-sender-ring' }).addTo(pinLayer);
     }
     marker.on('click', e => { L.DomEvent.stopPropagation(e); onPinClick(e, r, latlng); });
     marker.addTo(pinLayer);
@@ -309,6 +315,7 @@ export function initStatReps() {
   on('reset', scheduleRender);
   on('remove', scheduleRender);
   on('settings', scheduleRender);
+  on('sender-marker', scheduleRender);
   on('record', ({ record, isNew }) => {
     if (record.kind !== 'statrep' && record.kind !== 'incident') return;
     scheduleRender();

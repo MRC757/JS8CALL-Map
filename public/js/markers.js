@@ -6,7 +6,7 @@ import { state, stationData, isHomeCall, currentHeardMe } from './state.js';
 import { snrClass, escHtml, ageOpacity } from './util.js';
 import { selectStation } from './selection.js';
 import { handleMeasureClick } from './measure.js';
-import { on, sentFormatted } from './js8stat.js';
+import { on, emit, sentFormatted, baseCall } from './js8stat.js';
 
 const { gridToLatLon, spreadOffsets } = globalThis.Grid;
 
@@ -18,6 +18,12 @@ const posGroups     = new Map();    // "lat,lon" → Set of callsigns
 const markerOffsets = new Map();    // callsign → [dx, dy] px
 
 export const getMarker = cs => stationMarkers.get(cs);
+
+/** Is this station on the map, under this callsign or with a suffix such as /P? */
+export const isOnMap = call => stationMarkers.has(call) || [...stationMarkers.keys()].some(cs => baseCall(cs) === baseCall(call));
+
+/** A station that sent reports came or went: its report pins show the ring while it is away. */
+const senderMoved = cs => { if (sentFormatted(cs)) emit('sender-marker', cs); };
 
 function markerIcon(station) {
   const isHome = isHomeCall(station.callsign);
@@ -96,6 +102,7 @@ export function placeOrUpdateMarker(station) {
     });
     marker.addTo(map);
     stationMarkers.set(cs, marker);
+    senderMoved(cs);
   }
 
   joinGroup(cs, key);
@@ -110,7 +117,7 @@ export function refreshMarker(cs, station = stationData.get(cs)) {
   marker.setOpacity(markerOpacity(station));
 }
 
-/** Re-apply age fading (and expire stale rings) on every marker. */
+/** Re-apply age fading and rings on every marker. */
 export function refreshAllMarkers() {
   for (const cs of stationMarkers.keys()) refreshMarker(cs);
 }
@@ -125,6 +132,6 @@ export function relayoutFor(cs) {
 
 export function removeMarker(cs) {
   const marker = stationMarkers.get(cs);
-  if (marker) { map.removeLayer(marker); stationMarkers.delete(cs); }
+  if (marker) { map.removeLayer(marker); stationMarkers.delete(cs); senderMoved(cs); }
   leaveGroup(cs);
 }

@@ -211,3 +211,14 @@ test('a client-supplied ID is used only when it is well formed', () => {
   assert.match(P.encode('message', { target: '@A1', text: 'hi', msgId: 'B12' }, opts).text, /,B12,/);
   assert.match(P.encode('message', { target: '@A1', text: 'hi', msgId: 'B12,{&%}' }, opts).text, /,P47,/);
 });
+
+test('only the listed codes are accepted, not names every JavaScript object has', () => {
+  const status = Object.fromEntries(P.STATUS_FIELDS.map(k => [k, '1']));
+  const me = { myCall: 'W1AW' };
+  assert.throws(() => P.encode('statrep', { target: '@AMRRON', grid: 'FN31', scope: 'constructor', status }, me), /scope/);
+  assert.throws(() => P.encode('incident', { target: '@AMRRON', grid: 'FN31', type: 'toString', remarks: 'X' }, me), /Event or Attack/);
+  assert.throws(() => P.encode('alert', { target: '@AMRRON', color: 'valueOf', title: 'X', message: 'X' }, me), /colour/);
+  assert.throws(() => P.encode('ack', { call: 'K1ABC', form: 'constructor' }, me), /Nothing to acknowledge/);
+  assert.equal(P.decode('@AMRRON ,FN31,constructor,A01,+,,{&%}', { from: 'K1ABC', complete: true }).scope, '1');
+  assert.equal(P.decode('@AMRRON ,FN31,constructor,A01,1,X,{##}', { from: 'K1ABC', complete: true })?.kind, undefined);
+});

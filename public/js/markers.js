@@ -89,7 +89,7 @@ export function placeOrUpdateMarker(station) {
     marker.setLatLng([pos.lat, pos.lon]);
   } else {
     marker = L.marker([pos.lat, pos.lon], { icon: markerIcon(station), title: cs });
-    marker.bindTooltip(cs, { permanent: false, direction: 'top', className: 'station-tooltip', offset: [0, -8] });
+    marker.bindTooltip(escHtml(cs), { permanent: false, direction: 'top', className: 'station-tooltip', offset: [0, -8] });
     marker.on('click', e => {
       if (state.measuring) { handleMeasureClick(e); return; }
       selectStation(cs);

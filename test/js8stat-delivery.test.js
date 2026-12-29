@@ -258,3 +258,26 @@ test('two messages sent in the same minute both keep a record (the second gets a
   assert.equal(js8.at(-1).value, `@AMRRON MSG ,${b.record.msgId},SECOND,{^%}`, 'the new ID is the one transmitted');
   assert.equal(records.records.size, 2);
 });
+
+test('previews made at the same moment ask JS8CALL for its speed once', async () => {
+  let asked = 0;
+  const cs = createJS8Stat({ broadcast: () => {}, records: createRecordStore({ now: () => T0 }), getMyStation: () => ({ callsign: 'W1AW' }),
+    sendToJS8: async () => {}, isConnected: () => true, now: () => T0,
+    queryJS8: async () => { asked++; await new Promise(r => setTimeout(r, 20)); return { params: { SPEED: 4 } }; } });
+  const preview = () => cs.submit({ action: 'preview', form: 'message', data: { target: '@AMRRON', text: 'HI' } });
+  const all = await Promise.all(Array.from({ length: 50 }, preview));
+  assert.equal(asked, 1);
+  assert.ok(all.every(r => r.airtime.speedName === 'Slow'));
+});
+
+test('prune forgets groups and paths that are too old to use', () => {
+  const { cs, heard, tick } = service();
+  heard('K1ABC', '@AMRRON K9RLY SNR -05');
+  heard('K1ABC', 'W1AW SNR -05');
+  assert.ok(cs.snapshot().activity['@AMRRON']);
+  assert.ok(cs.routes('K1ABC').direct.targetHearsMe);
+  tick(8 * 24 * 60 * MIN);
+  cs.prune();
+  assert.deepEqual(cs.snapshot().activity, {});
+  assert.equal(cs.routes('K1ABC').direct.targetHearsMe, null);
+});

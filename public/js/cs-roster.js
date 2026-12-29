@@ -63,6 +63,11 @@ function rowHtml(m, now) {
   </tr>`;
 }
 
+// Keep the open roster current.
+let current = null;   // { dlg, render }
+const live = () => { if (current?.dlg.el.isConnected) current.render(); };
+for (const event of ['activity', 'record', 'groups']) on(event, live);
+
 export function openRoster() {
   const groups = rosterGroups();
   let group = groups[0] || '';
@@ -104,12 +109,7 @@ export function openRoster() {
   };
   root.querySelector('[name="group"]').addEventListener('change', e => { group = e.target.value; render(); });
   root.querySelector('[name="hours"]').addEventListener('change', e => { hours = Number(e.target.value); render(); });
-
-  // Keep it current while it is open
-  const live = () => { if (dlg.el.isConnected) render(); };
-  on('activity', live);
-  on('record', live);
-  on('groups', live);
+  current = { dlg, render };
   render();
   return dlg;
 }

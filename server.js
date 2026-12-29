@@ -9,7 +9,8 @@ const fs        = require('fs');
 
 const { loadConfig, configHint, HELP }                  = require('./lib/config');
 const { createStationStore }                            = require('./lib/station-store');
-const { isResponseTo, isAllowedOrigin, isLoopbackAddress, LineSplitter } = require('./lib/net-utils');
+const { isResponseTo, hostName, isAllowedHost, isAllowedOrigin, isLoopbackAddress, isLocalRequest, securityHeaders,
+        LineSplitter }                                  = require('./lib/net-utils');
 const { readJS8CallGroups } = require('./lib/js8call-groups');
 const { findDirectedLog, readDirectedLog } = require('./lib/js8call-log');
 const { browserUrl, openBrowser, hasDesktop, networkUrls } = require('./lib/open-browser');
@@ -27,6 +28,7 @@ if (config.help) { console.log(HELP); process.exit(0); }
 const POLL_INTERVAL    = config.pollSeconds * 1000;
 const CLEANUP_INTERVAL = 60_000;
 const QUERY_TIMEOUT    = 5_000;
+const MAX_BACKLOG      = 32 * 1024 * 1024;   // unsent bytes before a browser that stopped reading is dropped
 
 // Optional raw-traffic recording (--record <file>) for building test data.
 // Created once the web server is listening, so a failed start leaves no file.
@@ -34,6 +36,15 @@ let recorder = null;
 
 // ─── HTTP + WebSocket Server ──────────────────────────────────────────────────
 const app = express();
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+  const host = req.headers.host;
+  if (isAllowedHost(host, config.allowHosts)) { res.set(securityHeaders(host)); return next(); }
+  const name = hostName(host) || '<name>';
+  res.status(403).type('text').send(`This map doesn't answer to the name "${name}".\n` +
+    `If that is its address on your network, start it with  --allow-host ${name}\n`);
+});
 
 // Every browser file is read into memory once at startup (this also works
 // inside the pkg bundle, and a missing file fails immediately, not on first use).
@@ -47,7 +58,7 @@ const httpServer = http.createServer(app);
 const wss = new WebSocket.Server({
   server: httpServer,
   maxPayload: 64 * 1024,   // browsers only send small JS8Stat forms
-  verifyClient: ({ origin, req }) => isAllowedOrigin(origin, req.headers.host),
+  verifyClient: ({ origin, req }) => isAllowedHost(req.headers.host, config.allowHosts) && isAllowedOrigin(origin, req.headers.host),
 });
 
 httpServer.on('error', err => {
@@ -70,7 +81,8 @@ wss.on('error', err => {
 function broadcast(payload) {
   const msg = JSON.stringify(payload);
   for (const client of wss.clients) {
-    if (client.readyState === WebSocket.OPEN) client.send(msg);
+    if (client.bufferedAmount > MAX_BACKLOG) client.terminate();
+    else if (client.readyState === WebSocket.OPEN) client.send(msg);
   }
 }
 
@@ -130,14 +142,22 @@ async function catchUpFromLog() {
 /** May this browser send (and save) JS8Stat traffic? See the --transmit option. */
 function clientMayTransmit(req) {
   if (config.transmit === 'lan')   return true;
-  if (config.transmit === 'local') return isLoopbackAddress(req.socket.remoteAddress);
+  if (config.transmit === 'local') return isLocalRequest(req, config.allowHosts);
   return false;
 }
+
+const NOT_ALLOWED = config.transmit === 'off'
+  ? 'Transmitting is switched off on the server (transmit setting is "off")'
+  : 'Transmitting is only allowed from a browser on the PC running the map';
 
 wss.on('connection', (ws, req) => {
   const mayTransmit = clientMayTransmit(req);
   ws.on('error', err => console.error('WebSocket client error:', err.message));
-  ws.on('message', data => handleClientMessage(ws, mayTransmit, data));
+  ws.on('message', data => {
+    handleClientMessage(ws, mayTransmit, data).catch(err => console.error('Browser request failed:', err.message));
+  });
+  ws.answered = true;
+  ws.on('pong', () => { ws.answered = true; });
   ws.send(JSON.stringify({
     type: 'SNAPSHOT', ...store.snapshot(), connected: js8callConnected,
     js8stat: { ...js8stat.snapshot(), mayTransmit, transmitMode: config.transmit, keepDays: config.keepDays },
@@ -148,23 +168,20 @@ wss.on('connection', (ws, req) => {
 async function handleClientMessage(ws, mayTransmit, data) {
   let req;
   try { req = JSON.parse(data); } catch { return; }
-  if (!req || typeof req !== 'object') return;
+  // The reqId is sent back, so it must be something simple.
+  if (!req || !['number', 'string'].includes(typeof req.reqId)) return;
   const reply = payload => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'CS_RESULT', reqId: req.reqId, ...payload }));
   };
   try {
     if (req.type === 'CS_SUBMIT') {
-      if (req.action !== 'preview' && !mayTransmit) {
-        throw new Error(config.transmit === 'off'
-          ? 'Transmitting is switched off on the server (transmit setting is "off")'
-          : 'Transmitting is only allowed from a browser on the PC running the map');
-      }
+      if (req.action !== 'preview' && !mayTransmit) throw new Error(NOT_ALLOWED);
       const result = await js8stat.submit({ action: req.action, form: req.form, data: req.data || {} });
       if (req.action === 'send') console.log(`Transmitted: ${result.text}`);
       reply({ ok: true, ...result });
     } else if (req.type === 'CS_RESEND') {
       // Send a transmitted record again, unchanged. `preview` only returns its text and airtime.
-      if (!req.preview && !mayTransmit) throw new Error('Transmitting is only allowed from a browser on the PC running the map');
+      if (!req.preview && !mayTransmit) throw new Error(NOT_ALLOWED);
       const result = await js8stat.resend(req.id, { speed: req.speed, preview: !!req.preview });
       if (!req.preview) console.log(`Transmitted (resend): ${result.text}`);
       reply({ ok: true, ...result });
@@ -177,6 +194,8 @@ async function handleClientMessage(ws, mayTransmit, data) {
     } else if (req.type === 'CS_DELETE') {
       if (!mayTransmit) throw new Error('Records can only be deleted from a browser on the PC running the map');
       reply({ ok: records.remove(Number(req.id)) });
+    } else {
+      throw new Error('The map server does not know this request; restart it if it was just updated');
     }
   } catch (err) {
     reply({ ok: false, error: err.message });
@@ -185,8 +204,14 @@ async function handleClientMessage(ws, mayTransmit, data) {
 
 const cleanupTimer = setInterval(() => {
   for (const cs of store.expire()) console.log(`Expired: ${cs}`);
+  // Drop browsers that vanished without closing (a phone out of range, a sleeping laptop).
+  for (const ws of wss.clients) {
+    if (!ws.answered) { ws.terminate(); continue; }
+    ws.answered = false;
+    ws.ping();
+  }
 }, CLEANUP_INTERVAL);
-const pruneTimer = setInterval(() => records.prune(), 60 * 60 * 1000);
+const pruneTimer = setInterval(() => { records.prune(); js8stat.prune(); }, 60 * 60 * 1000);
 
 // ─── JS8CALL TCP Client ───────────────────────────────────────────────────────
 // Everything uses one connection that stays open: live events, queries and
@@ -214,11 +239,8 @@ function queryJS8Call(type, value = '') {
   });
 }
 
-/** Give a line from JS8CALL to the query it answers. False if it is a live event. */
-function settleQuery(line) {
-  if (!pendingQueries.size) return false;
-  let msg;
-  try { msg = JSON.parse(line); } catch { return false; }
+/** Give a message from JS8CALL to the query it answers. False if it is a live event. */
+function settleQuery(msg, line) {
   for (const [id, q] of pendingQueries) {
     if (!isResponseTo(msg, q.type, id)) continue;
     if (recorder) recorder.record('reply', line, { query: q.type });
@@ -238,8 +260,21 @@ function sendToJS8(type, value = '', params = {}) {
   });
 }
 
+/** Handle one line received from JS8CALL. */
+function handleLine(line) {
+  let msg = null;
+  try { msg = JSON.parse(line); } catch { /* recorded, otherwise ignored */ }
+  if (settleQuery(msg, line)) return;
+  if (recorder) recorder.record('event', line);
+  if (msg?.type === 'CLOSE') console.log('JS8CALL sent CLOSE');
+  else store.processMessage(msg);
+}
+
+let polling = false;
+
 async function pollJS8Call() {
-  if (!js8callConnected) return;
+  if (!js8callConnected || polling) return;   // a slow JS8CALL is never asked twice at once
+  polling = true;
   const queries = ['STATION.GET_CALLSIGN', 'STATION.GET_GRID', 'RX.GET_CALL_ACTIVITY', 'RX.GET_BAND_ACTIVITY'];
   for (const type of queries) {
     try {
@@ -250,6 +285,7 @@ async function pollJS8Call() {
       }
     }
   }
+  polling = false;
 }
 
 function connectToJS8Call() {
@@ -276,9 +312,8 @@ function connectToJS8Call() {
 
   socket.on('data', chunk => {
     for (const line of splitter.push(chunk)) {
-      if (settleQuery(line)) continue;
-      if (recorder) recorder.record('event', line);
-      if (!store.processMessage(line) && line.includes('"CLOSE"')) console.log('JS8CALL sent CLOSE');
+      // One message we can't handle must not stop the map.
+      try { handleLine(line); } catch (err) { console.error(`Skipped a message from JS8CALL: ${err.message}`); }
     }
     if (splitter.overflowed) {
       console.warn('JS8CALL rx buffer exceeded 1 MB — discarded');

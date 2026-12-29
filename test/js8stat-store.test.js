@@ -22,7 +22,7 @@ const statrep = (extra = {}) => ({ kind: 'statrep', from: 'K1ABC', target: '@AMR
   srId: 'M00', status: '111111111111', remarks: '', utc: T0, source: 'rf', ...extra });
 
 test('duplicates are kept once (same day, station base call and ID)', () => {
-  let clock = T0;
+  const clock = T0;
   const sent = [];
   const s = createRecordStore({ now: () => clock, broadcast: p => sent.push(p) });
   assert.ok(s.add(statrep()));
@@ -236,4 +236,14 @@ test('only our own unsent drafts can be replaced', async () => {
     data: { target: '@AMRRON', color: '1', title: 'T', message: 'M', alertId: 'M07' } });
   await cs.submit({ action: 'save', form: 'message', data: { target: '@AMRRON', text: 'w', msgId: 'M08', replaceId: alertDraft.record.id } });
   assert.ok(records.records.has(alertDraft.record.id));
+});
+
+test('damaged records in the file are left out instead of stopping the map', (t) => {
+  const file = tmpFile(t);
+  const a = createRecordStore({ file, now: () => T0 });
+  const good = a.add(statrep());
+  fs.appendFileSync(file, ['null', '7', '{"op":"add"}', '{"op":"add","rec":{"id":2}}', '{"op":"ack","id":2,"call":"W1AW"}',
+    '{"op":"add","rec":{"id":3,"key":"x","kind":"statrep","utc":null,"acks":[]}}', '{"op":"ad'].join('\n'));
+  const b = createRecordStore({ file, now: () => T0, log: () => {} });
+  assert.deepEqual([...b.records.keys()], [good.id]);
 });

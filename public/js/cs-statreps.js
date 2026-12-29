@@ -6,7 +6,7 @@ import { escHtml } from './util.js';
 import { selectStation } from './selection.js';
 import { handleMeasureClick } from './measure.js';
 import {
-  cs, settings, on, recordsOf, isMe, baseCall, STATUS_FIELDS, STATUS_LABELS, STATUS_SHORT, STATUS_NAMES,
+  cs, settings, on, recordsOf, isMe, baseCall, STATUS_LABELS, STATUS_SHORT, STATUS_NAMES,
   SCOPES, SCOPE_RADIUS, INCIDENT_TYPES, fmtShort, fmtFull, fmtMHz, lines, sourceCell,
   openDialog, confirmDialog, confirmAndResend, canAcknowledge, confirmAndAcknowledge, request, transmitBlocker, playSound, toast,
   deliveryCell, deliveryState, recentlyHearingMe, asOf, formName,

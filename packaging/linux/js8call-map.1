@@ -34,6 +34,13 @@ other devices on your network.
 .BI \-\-port " n"
 Web interface port (default 8181).
 .TP
+.BI \-\-allow\-host " names"
+Other names the map is opened under, for example behind a proxy or VPN:
+.IR map.example.org .
+Separate several with commas. IP addresses, this computer's name and local
+network names always work; any other name is refused, so that a website cannot
+reach the map by pointing its own name at this computer.
+.TP
 .BI \-\-js8\-host " addr"
 JS8CALL TCP API host (default 127.0.0.1).
 .TP
@@ -111,6 +118,7 @@ systemd user service for running the map without a desktop.
 Each option can also be set with an environment variable:
 .BR JS8MAP_HOST ,
 .BR JS8MAP_PORT ,
+.BR JS8MAP_ALLOW_HOST ,
 .BR JS8MAP_JS8_HOST ,
 .BR JS8MAP_JS8_PORT ,
 .BR JS8MAP_POLL_SECONDS ,

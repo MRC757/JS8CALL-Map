@@ -16,6 +16,7 @@ ExecStart=/usr/bin/js8call-map --no-open
 WorkingDirectory=%h
 Restart=on-failure
 RestartSec=10
+NoNewPrivileges=yes
 
 [Install]
 WantedBy=default.target

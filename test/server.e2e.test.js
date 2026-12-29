@@ -6,6 +6,7 @@
 const test      = require('node:test');
 const assert    = require('node:assert/strict');
 const net       = require('net');
+const http      = require('http');
 const path      = require('path');
 const { spawn } = require('child_process');
 const WebSocket = require('ws');
@@ -165,16 +166,51 @@ test('server end-to-end against a fake JS8CALL', async (t) => {
       `not reachable via ${lanIp}`);
   });
 
-  await t.test('rejects WebSocket connections from other websites', async () => {
-    await assert.rejects(openWS(`ws://127.0.0.1:${webPort}`, { Origin: 'https://evil.example' }), /HTTP 401/);
-  });
-
   /** Open a client and return its snapshot. */
   const snapshot = async () => {
-    const c = await openWS(`ws://127.0.0.1:${webPort}`, { Origin: `http://localhost:${webPort}` });
+    const c = await openWS(`ws://127.0.0.1:${webPort}`, { Origin: `http://127.0.0.1:${webPort}` });
     const snap = await c.until(m => m.type === 'SNAPSHOT');
     return { c, snap };
   };
+
+  await t.test('rejects WebSocket connections from other websites', async () => {
+    const evil = `evil.example:${webPort}`;
+    for (const headers of [{ Origin: 'https://evil.example' }, { Origin: 'http://localhost:3000' },
+                           { Origin: `http://${evil}`, Host: evil }]) {   // the last: its name points at this PC
+      await assert.rejects(openWS(`ws://127.0.0.1:${webPort}`, headers), /HTTP 401/, JSON.stringify(headers));
+    }
+  });
+
+  await t.test('pages carry security headers, and an unknown name is refused with advice', async () => {
+    const get = Host => new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port: webPort, headers: { Host } }, res => {
+      let body = '';
+      res.on('data', d => { body += d; }).on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    }).on('error', reject));
+    const ok = await get(`127.0.0.1:${webPort}`);
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers['content-security-policy'], /script-src 'self';.*frame-ancestors 'none'/);
+    assert.equal(ok.headers['x-content-type-options'], 'nosniff');
+    assert.equal(ok.headers['x-powered-by'], undefined);
+    const refused = await get('map.example.org');
+    assert.equal(refused.status, 403);
+    assert.match(refused.body, /--allow-host map\.example\.org/);
+  });
+
+  await t.test('malformed requests and JS8CALL messages do not stop the server', async () => {
+    const { c } = await snapshot();
+    const deep = '['.repeat(30_000) + ']'.repeat(30_000);
+    for (const bad of ['', 'null', '7', '[]', '{}', deep, `{"type":"CS_ROUTES","reqId":${deep}}`]) c.ws.send(bad);
+    c.ws.send(`{"type":"CS_SUBMIT","reqId":"deep","action":"preview","form":"message","data":{"target":${deep}}}`);
+    assert.equal((await c.until(m => m.reqId === 'deep')).ok, false);
+    c.ws.send(JSON.stringify({ type: 'CS_NEWER', reqId: 'unknown' }));
+    assert.match((await c.until(m => m.reqId === 'unknown')).error, /does not know/);
+
+    for (const bad of [null, 7, [], { type: 'RX.SPOT', params: null }, { type: 'RX.DIRECTED', params: null, value: null },
+                       { type: 'RX.BAND_ACTIVITY', params: null }, { type: 'STATION.CALLSIGN', value: null }]) js8.emit(bad);
+    js8.emit({ type: 'RX.DIRECTED', value: '', params: { FROM: 'K5OK', TO: '@AMRRON', TEXT: 'K5OK: @AMRRON STILL HERE', UTC: Date.now() } });
+    await c.until(m => m.type === 'STATION_UPDATE' && m.station.callsign === 'K5OK');
+    c.ws.close();
+  });
 
   await t.test('first poll fills in my station and activity (reply not confused with noise)', async () => {
     let snap;

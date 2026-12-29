@@ -214,6 +214,7 @@ Defaults work for a typical single-PC setup. To change them, use any of the foll
 |---|---|---|---|---|
 | Web address | `webHost` | `JS8MAP_HOST` | `--host` | `127.0.0.1` |
 | Web port | `webPort` | `JS8MAP_PORT` | `--port` | `8181` |
+| Other names the map is opened under | `allowHosts` | `JS8MAP_ALLOW_HOST` | `--allow-host <names>` | none |
 | JS8CALL host | `js8Host` | `JS8MAP_JS8_HOST` | `--js8-host` | `127.0.0.1` |
 | JS8CALL port | `js8Port` | `JS8MAP_JS8_PORT` | `--js8-port` | `2237` |
 | Poll interval (s) | `pollSeconds` | `JS8MAP_POLL_SECONDS` | `--poll-seconds` | `30` |
@@ -236,6 +237,21 @@ By default the map is only reachable from the same computer. To view it from a p
 or another PC on your network, set `webHost` to `0.0.0.0` and browse to
 `http://<this-pc's-ip>:8181`. Run `js8call-map --help` for a summary.
 
+### Security
+
+- The map has no password. With `webHost` set to `0.0.0.0`, everyone on your network can
+  open it, so do that only on a network you trust, and don't forward the port to the internet.
+- Only a browser on the PC running the map may transmit, save or delete, unless you set
+  `transmit` to `lan`.
+- The map answers only to its own addresses: IP addresses, this PC's name, and local names
+  such as `shack-pc` or `shack-pc.local`. This stops a website from reaching it by pointing
+  its own domain name at your PC. If you open the map under another name (through a proxy,
+  or a VPN name such as `shack-pc.example.ts.net`), add it: `--allow-host shack-pc.example.ts.net`,
+  or `"allowHosts": ["shack-pc.example.ts.net"]` in `config.json`. Browsers using such a name never
+  count as "on this PC" for transmitting.
+- Other websites can't connect to the map or show it inside their own pages.
+- Radio traffic isn't authenticated: anyone can send a report under any callsign.
+
 ---
 
 ## Packaging as a Standalone .exe
@@ -245,6 +261,10 @@ To produce a single `js8call-map.exe` that runs on any Windows machine without N
 ```bash
 npm run package
 ```
+
+After updating packages, build and start the program once: `npm test` runs from source and
+can't see packaging problems. (`overrides` in `package.json` holds `get-intrinsic` at 1.3.0
+because later versions load a module `pkg` can't bundle, and the .exe then fails to start.)
 
 The output is written to the `dist/` folder:
 
@@ -297,10 +317,10 @@ Pushing a version tag builds the Windows exe and both Linux packages on GitHub a
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
 
 ```bash
-npm version 2.1.0 --no-git-tag-version
-git commit -am "Release v2.1.0"
-git tag v2.1.0
-git push origin main v2.1.0
+npm version 2.1.1 --no-git-tag-version
+git commit -am "Release v2.1.1"
+git tag v2.1.1
+git push origin main v2.1.1
 ```
 
 The workflow checks the tag matches `package.json`, runs the tests on each platform,
@@ -591,7 +611,9 @@ Browser  (Leaflet.js + ES modules in public/js/)
 **server.js responsibilities:**
 - Maintains **one persistent TCP connection** to JS8CALL for everything: real-time events (`RX.SPOT`, `RX.DIRECTED`, `RX.ACTIVITY`), queries and transmissions. JS8CALL 3.0.3 and earlier can crash when a client disconnects while it is replying ([JS8Call-improved #392](https://github.com/JS8Call-improved/JS8Call-improved/pull/392)), so connections are never opened per query
 - Every 30 seconds (configurable) queries callsign, grid, and activity history, one at a time, matching each reply by its `_ID` among the live events
-- Serves the web interface and bundled offline data, listening on `127.0.0.1:8181` by default; rejects WebSocket connections from other websites
+- Serves the web interface and bundled offline data, listening on `127.0.0.1:8181` by default
+- Answers only under its own addresses and local names (plus `allowHosts`), accepts WebSocket connections only from its own pages, and sends headers that stop other sites from running scripts in the map or framing it
+- Skips malformed messages from JS8CALL or a browser instead of stopping, and drops browsers that no longer answer
 - Pushes live updates to all connected browsers via WebSocket, only when something actually changed
 - Opens the default browser once listening (packaged `.exe`, or `--open`)
 - Handles `SIGINT` / `SIGTERM` for graceful shutdown
@@ -648,7 +670,7 @@ JS8CALL Map/
 │   ├── js8call-log.js    Reads JS8CALL's DIRECTED.TXT for reports heard while the map was closed
 │   ├── js8call-groups.js Reads the groups added in JS8CALL, for the To drop-down
 │   ├── config.js         config.json / environment / command-line settings
-│   ├── net-utils.js      Query-reply matching, WebSocket origin check, line splitter
+│   ├── net-utils.js      Query-reply matching, address and origin checks, security headers, line splitter
 │   ├── open-browser.js   Opens the map in the default browser at startup
 │   ├── assets.js         The files served to the browser (and bundled into the .exe)
 │   ├── recorder.js       --record: saves raw JS8CALL traffic as JSON Lines
@@ -702,6 +724,9 @@ JS8CALL Map/
 **The map won't load from another computer or phone**
 - By default the server only listens on this PC (`127.0.0.1`)
 - Start it with `--host 0.0.0.0` (or `{ "webHost": "0.0.0.0" }` in `config.json`), allow it through Windows Firewall when prompted, and browse to `http://<this-pc's-ip>:8181`
+
+**The browser shows "This map doesn't answer to the name …"**
+- You opened the map under a name it doesn't know, for example a VPN or proxy name. Start it with `--allow-host <that name>`, set `allowHosts` in `config.json` (see [Security](#security)), or use the PC's IP address instead
 
 **JS8CALL closes by itself while the map is running**
 - Map versions up to 2.0.0 opened several short connections every 30 seconds, which could trigger a crash in JS8CALL 3.0.3 and earlier. Update the map; also update JS8CALL when a release after 3.0.3 is available

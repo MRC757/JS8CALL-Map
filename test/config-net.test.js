@@ -7,7 +7,7 @@ const os     = require('os');
 const path   = require('path');
 
 const { loadConfig, DEFAULTS }                         = require('../lib/config');
-const { isResponseTo, isAllowedOrigin, LineSplitter }  = require('../lib/net-utils');
+const { isResponseTo, isAllowedHost, isAllowedOrigin, isLoopbackAddress, isLocalRequest, securityHeaders, LineSplitter } = require('../lib/net-utils');
 
 const none = path.join(os.tmpdir(), 'js8map-no-such-config.json');
 
@@ -125,12 +125,61 @@ test('isAllowedOrigin', () => {
   assert.ok(isAllowedOrigin('http://[::1]:8181', '[::1]:8181'));
   assert.ok(isAllowedOrigin('http://192.168.1.20:8181', '192.168.1.20:8181'));   // LAN, same server
   assert.ok(!isAllowedOrigin('https://evil.example', 'localhost:8181'));
+  assert.ok(!isAllowedOrigin('http://localhost:3000', 'localhost:8181'));         // another program on this PC
   assert.ok(!isAllowedOrigin('http://192.168.1.20:8181', 'localhost:8181'));
   assert.ok(!isAllowedOrigin('null', 'localhost:8181'));
   assert.ok(!isAllowedOrigin('file:///C:/x.html', 'localhost:8181'));
 });
 
+test('isAllowedHost: own addresses and local names only, so DNS rebinding fails', () => {
+  for (const h of ['localhost:8181', '127.0.0.1:8181', '[::1]:8181', '192.168.1.20:8181', '[fe80::1]:8181', 'shack-pc:8181',
+                   'Shack-PC.local:8181', 'pc.lan', 'pc.home.arpa', 'localhost.:8181', require('os').hostname()]) {
+    assert.ok(isAllowedHost(h), h);
+  }
+  for (const h of ['evil.example:8181', 'evil.example.', 'localhost.evil.example', '127.0.0.1.evil.example', 'local.evil.com',
+                   '', undefined, 'a b', 'x;script-src *', 'user@localhost', 'localhost:8181/x']) {
+    assert.ok(!isAllowedHost(h), String(h));
+  }
+  assert.ok(isAllowedHost('Map.Example.org:8181', ['map.example.org']));
+  assert.ok(!isAllowedHost('x.map.example.org', ['map.example.org']));
+});
+
+test('isLocalRequest: a proxy on this PC does not make its users local', () => {
+  const req = (remoteAddress, headers = {}) => ({ socket: { remoteAddress }, headers: { host: 'localhost:8181', ...headers } });
+  assert.ok(isLocalRequest(req('127.0.0.1')));
+  assert.ok(isLocalRequest(req('::ffff:127.0.0.1')));
+  assert.ok(!isLocalRequest(req('192.168.1.20')));
+  assert.ok(!isLocalRequest(req('127.0.0.1', { 'x-forwarded-for': '203.0.113.9' })));
+  assert.ok(!isLocalRequest(req('127.0.0.1', { host: 'map.example.org' }), ['map.example.org']));
+  assert.ok(!isLoopbackAddress('127.0.0.1.example.org'), 'a name is not an address');
+});
+
+test('allowHosts: a list in config.json or names separated by commas', () => {
+  const load = argv => loadConfig({ argv, env: {}, configPath: none }).allowHosts;
+  assert.deepEqual(load([]), []);
+  assert.deepEqual(load(['--allow-host', 'Map.example.org, b.example']), ['map.example.org', 'b.example']);
+  for (const bad of ['http://map.example.org', 'a b', '*.example.org', ' ']) assert.throws(() => load(['--allow-host', bad]), /host names/);
+  const dir  = fs.mkdtempSync(path.join(os.tmpdir(), 'js8map-'));
+  const file = path.join(dir, 'config.json');
+  try {
+    fs.writeFileSync(file, JSON.stringify({ allowHosts: ['map.example.org'] }));
+    assert.deepEqual(loadConfig({ argv: [], env: {}, configPath: file }).allowHosts, ['map.example.org']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  assert.throws(() => loadConfig({ argv: ['--max-messages', '0.5'], env: {}, configPath: none }), /invalid maxMessages/);
+});
+
+test('securityHeaders names the WebSocket address and never copies a malformed Host', () => {
+  assert.match(securityHeaders('shack-pc:8181')['Content-Security-Policy'], /connect-src 'self' ws:\/\/shack-pc:8181 wss:\/\/shack-pc:8181;/);
+  assert.match(securityHeaders("x; script-src *")['Content-Security-Policy'], /connect-src 'self';/);
+});
+
 // ── line splitting ────────────────────────────────────────────────────────────
+
+test('LineSplitter keeps a character that arrives in two chunks', () => {
+  const s = new LineSplitter();
+  const bytes = Buffer.from('DONE ♢\n');
+  assert.deepEqual([...s.push(bytes.subarray(0, 6)), ...s.push(bytes.subarray(6))], ['DONE ♢']);
+});
 
 test('LineSplitter joins chunks and drops oversized garbage', () => {
   const s = new LineSplitter(50);

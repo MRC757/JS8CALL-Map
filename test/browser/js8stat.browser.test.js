@@ -607,6 +607,31 @@ test('JS8Stat view in a real browser', {
     assert.match(await ev(`document.getElementById('cs-clock-state').title`), /GPS/);
   });
 
+  await t.test('HTML in radio messages is shown as text and never runs', async () => {
+    const evil = '<img class=evil src=x onerror=window.pwned=1>';
+    for (const [n, text] of [`,EM73,1,X01,+,${evil},{&%}`, `,EM73,6,X02,1,${evil},{##}`, `,X03,3,${evil},${evil},{%%}`,
+                             `MSG ${evil}`, `F!305 3A11 DS[${evil}] ST[${evil}] GR[EM73] AI[${evil}] ${evil}`,
+                             `F!104 3EE ST[VA] GR[EM73] FM[${evil}] CT[${evil}] ${evil}`].entries()) {
+      js8.emit({ type: 'RX.DIRECTED', value: '', params: { FROM: `K${n}EVL`, TO: '@AMRRON', TEXT: `K${n}EVL: @AMRRON ${text}`,
+        UTC: Date.now() - 500, SNR: -5, DIAL: 7078000, OFFSET: 1100, GRID: 'EM73' } });
+    }
+    await page.waitFor(`document.querySelector('#cs-statrep-table').textContent.includes('K5EVL')`);
+    await page.waitFor(`document.querySelector('#cs-message-table').textContent.includes('K3EVL')`);
+    const escape = () => ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+    for (const [table, call] of [['statrep', 'K0EVL'], ['statrep', 'K1EVL'], ['statrep', 'K5EVL'], ['message', 'K3EVL']]) {
+      await ev(`[...document.querySelectorAll('#cs-${table}-table tbody tr')].find(r => r.textContent.includes('${call}')).lastElementChild.click()`);
+      assert.match(await page.waitFor(`document.querySelector('.cs-dialog-body')?.textContent`), /<img class=evil/i, call);
+      await escape();
+    }
+    for (const action of ['board', 'roster', 'alerts']) { await menu('View', `[data-action="${action}"]`); await sleep(200); await escape(); }
+    await ev(`document.querySelector('.station-item[data-callsign="K3EVL"]').click()`);
+    await page.waitFor(`document.getElementById('detail-messages')?.textContent.includes('<img class=evil')`);
+    await sleep(200);
+    assert.equal(await ev(`document.querySelectorAll('.evil').length`), 0);
+    assert.equal(await ev(`typeof window.pwned`), 'undefined');
+    await ev(`document.querySelector('#cs-alert [data-act="close"]')?.click()`);
+  });
+
   await t.test('the app says plainly that JS8Stat is not CommStat', async () => {
     assert.equal(await ev(`document.getElementById('btn-js8stat').textContent`), 'JS8Stat');
     assert.match(await ev(`document.getElementById('btn-js8stat').title`), /not CommStat/);

@@ -4,6 +4,8 @@ const test   = require('node:test');
 const assert = require('node:assert/strict');
 
 const { decode, decodeDatecode } = require('../lib/js8stat/protocol');
+const { createRecordStore } = require('../lib/js8stat/store');
+const { createJS8Stat }     = require('../lib/js8stat');
 
 const HEARD = Date.UTC(2026, 11, 28, 19, 59);
 const dec = (text, extra = {}) => decode(text, { from: 'KE8UNW', myCall: 'W1AW', complete: true, utc: HEARD, ...extra });
@@ -216,4 +218,151 @@ test('incomplete or invalid forms are refused with a reason', () => {
   assert.throws(() => enc('f104', { answers: '100', state: 'VAA' }), /two letters/);
   assert.throws(() => enc('f104', { answers: '100', grid: 'X' }), /grid/);
   assert.throws(() => enc('f104', { answers: '100', comment: 'A'.repeat(121) }), /limit is 120/);
+});
+
+test('the end of a form whose start was lost: place and time, but no conditions', () => {
+  const heard = Date.UTC(2026, 11, 29, 1, 29);
+  const end = (text, extra) => dec(text, { from: 'K5TAIL', utc: heard, ...extra });
+  const r = end('K5TAIL: @SITREP  [LA] GR[EM40UP] #L2BO *');
+  assert.deepEqual([r.kind, r.partial, r.form, r.grid, r.state, r.status], ['statrep', true, '', 'EM40UP', 'LA', '4'.repeat(12)]);
+  assert.equal(r.prepared, Date.UTC(2026, 11, 29, 1, 28));
+  assert.match(r.remarks, /\[LA\] GR\[EM40UP\]$/);
+  assert.equal(end('@SITREP  1111111*#L2BP *').partial, true);
+  // Not forms: a hashtag, a date long past, another station's traffic, an unfinished message
+  assert.equal(end('@SITREP NEED WATER AND FUEL #HELP').kind, 'message');
+  assert.equal(end('@SITREP NEED WATER AND FUEL #AAAA').kind, 'message');
+  assert.equal(end('K9XYZ [LA] GR[EM40UP] #L2BO'), null);
+  assert.equal(end('@SITREP  [LA] GR[EM40UP] #L2BO', { complete: false }), null);
+});
+
+test('a form that arrives whole replaces the copy whose start was lost, in either order', () => {
+  const heard = Date.UTC(2026, 11, 29, 1, 29);
+  const part  = 'K5TAIL: @SITREP  [LA] GR[EM40UP] #L2BO', whole = 'K5TAIL: @SITREP F!104 100 ST[LA] GR[EM40UP] #L2BO';
+  for (const order of [[part, whole], [whole, part], [part, whole, part]]) {
+    let clock = heard;
+    const records = createRecordStore({ now: () => clock });
+    const grids = [];
+    const js8stat = createJS8Stat({ broadcast: () => {}, records, getMyStation: () => ({ callsign: 'W1AW' }), now: () => clock,
+      onReportGrid: (call, grid) => grids.push(`${call} ${grid}`) });
+    records.add({ kind: 'message', from: 'K5TAIL', target: '@SITREP', msgId: '', text: '[LA] GR[EM40UP] #L2BO', utc: heard - 1000, source: 'rf' });   // kept by v2.1.1
+    for (const text of order) {
+      js8stat.handleHeard({ from: 'K5TAIL', to: '@SITREP', text, kind: 'directed', complete: true, utc: clock });
+      clock += 60_000;
+    }
+    assert.deepEqual(records.list().map(r => [r.kind, r.form, !!r.partial]), [['statrep', '104', false]], order.join(' | '));
+    assert.equal(grids[0], 'K5TAIL EM40UP', 'the station is put on the map');
+  }
+});
+
+test('a report without a grid takes the one from an earlier report', () => {
+  const records = createRecordStore({ now: () => HEARD });
+  const js8stat = createJS8Stat({ broadcast: () => {}, records, getMyStation: () => ({ callsign: 'W1AW' }), now: () => HEARD });
+  js8stat.handleHeard({ from: 'K5TAIL', text: '@SITREP F!104 100 GR[EM40UP] #L1T2', kind: 'directed', complete: true, utc: HEARD - 60_000 });
+  js8stat.handleHeard({ from: 'K5TAIL', text: '@SITREP F!304 11111111 #L1T3', kind: 'directed', complete: true, utc: HEARD });
+  assert.deepEqual(records.list().map(r => [r.form, r.grid, !!r.gridFromStation]), [['104', 'EM40UP', false], ['304', 'EM40UP', true]]);
+});
+
+// ─── Damaged on the air ───────────────────────────────────────────────────────
+
+test('what lost something on the air is marked as damaged', () => {
+  const damaged = (text, extra) => dec(text, extra).damaged === true;
+  for (const text of [
+    '@SITREP  F!505 33333333333333*33323333 ST[FL] GR[EL99HC] CT[VOLUSIA] #L1T2 *',    // a gap in the answers
+    '@SITREP  F!505 33333333333333333333333333323333 ST*EL99HC] CT[VOLUSIA] #L1TD* *',
+    '@SITREP  F!104 100 ST[FL] GR[CFPN *',                                             // cut without a mark
+    '@SITREP  F!104 1 ST[FL] GR[EL99HC] #L1T2 *',                                      // answers missing
+    '@SITREP  [LA] GR[EM40UP] #L1T2 *',
+    '@SITREP  CHECKING IN FROM THE NO… ROANOKE ♢',
+    '@AMRRON ,EM73TU,1,M05,111111111111,ROAD CL*D,{&%} *',
+    'W1AW> HELLO TH* THERE *DE* K1ABC *',
+  ]) assert.equal(damaged(text), true, text);
+  for (const text of [
+    '@SITREP MSG F!104 100 ST[WV] GR[FM19BL] #L1T2 *',
+    '@SITREP F!104 100 ST[WV] GR[FM19BL] SEE NOTE 4 #L1T2 ♢',
+    'KE8UNW: @SITREP F!104 3PE ST[MI] GR[EN82AB12] FM[NET CONTROL] LINES DOWN #BAGK {A1B2} *',
+    '@SITREP GOOD MORNING ALL STATIONS *',
+    '@SITREP F!104 FORMS ARE DUE BY NOON *',                                           // talk about a form
+    '@AMRRON ,EM73TU,1,M05,111111111111,ALL OK,{&%} *',
+    'W1AW> HELLO THERE *DE* K1ABC *',
+  ]) assert.equal(damaged(text), false, text);
+  assert.equal(dec('@SITREP MSG F!104 100 ST[FL] GR[CFPN *').received, 'F!104 100 ST[FL] GR[CFPN');
+});
+
+/** A station (W1AW) with a record store and a list of what it transmitted. */
+function stationAt(start) {
+  const s = { clock: start, sent: [] };
+  s.records = createRecordStore({ now: () => s.clock });
+  s.js8stat = createJS8Stat({ broadcast: () => {}, records: s.records, now: () => s.clock, isConnected: () => true,
+    getMyStation: () => ({ callsign: 'W1AW', grid: 'FN31' }), queryJS8: async () => ({ params: {} }),
+    sendToJS8: async (type, value) => { if (type === 'TX.SEND_MESSAGE') s.sent.push(value); } });
+  s.hear = (from, text) => { s.clock += 60_000; s.js8stat.handleHeard({ from, text, kind: 'directed', complete: true, utc: s.clock }); };
+  s.kept = () => s.records.list().map(r => [r.kind, r.form || '', !!r.damaged]);
+  return s;
+}
+
+test('a whole report replaces its damaged copy, in either order; other reports stay', () => {
+  const answers = '3'.repeat(32);
+  const cases = [
+    // [damaged, whole]: the date code, the answers or the ID tells that they are the same
+    [`@SITREP F!505 ${answers.slice(0, 14)}*${answers.slice(0, 8)} ST[FL] #L1T2`, `@SITREP F!505 ${answers} ST[FL] #L1T2`, 'message'],
+    [`@SITREP F!505 ${answers} ST*EL99HC] #L1T*`, `@SITREP F!505 ${answers} ST[FL] GR[EL99HC] #L1T2`, 'statrep'],
+    ['@SITREP F!104 100 ST[FL] GR[CFPN', '@SITREP F!104 100 ST[FL] GR[EL99HC] #L1T2', 'statrep'],
+    ['@SITREP F!104 100 GR[EL99HC] ROAD CL*D #L1T2', '@SITREP F!104 100 GR[EL99HC] ROAD CLOSED #L1T2', 'statrep'],
+    ['@AMRRON ,EM73TU,1,M05,111111111112,ROAD CL*D,{&%}', '@AMRRON ,EM73TU,1,M05,111111111112,ROAD CLOSED,{&%}', 'statrep'],
+    ['@AMRRON MSG ,M06,NET TON*T,{^%}', '@AMRRON MSG ,M06,NET TONIGHT,{^%}', 'message'],
+  ];
+  for (const [bad, good, kind] of cases) {
+    const alone = stationAt(HEARD);
+    alone.hear('K5CUT', bad);
+    assert.deepEqual(alone.kept().map(r => [r[0], r[2]]), [[kind, true]], bad);
+    for (const order of [[bad, good], [good, bad], [bad, bad, good, good]]) {
+      const s = stationAt(HEARD);
+      for (const text of order) s.hear('K5CUT', text);
+      const [r, ...more] = s.records.list();
+      assert.ok(!r.damaged && !r.partial, order.join(' | '));
+      if (kind === 'statrep') assert.equal(more.length, 0, order.join(' | '));
+    }
+  }
+  // Two forms prepared in the same two minutes are two reports
+  const s = stationAt(HEARD);
+  s.hear('K5CUT', '@SITREP F!505 3333*33 ST[FL] #L1T2');
+  s.hear('K5CUT', '@SITREP F!104 100 ST[FL] #L1T2');
+  assert.deepEqual(s.kept(), [['message', '', true], ['statrep', '104', false]]);
+});
+
+test('a whole report read from the log replaces a damaged copy, but not one that was deleted', () => {
+  const entry = (text, utc) => ({ utc, from: 'K5CUT', text });
+  const bad = '@SITREP F!104 100 GR[EL99HC] ROAD CL*D #L1T2', good = '@SITREP F!104 100 GR[EL99HC] ROAD CLOSED #L1T2';
+  const s = stationAt(HEARD);
+  s.hear('K5CUT', bad);
+  assert.equal(s.js8stat.catchUp([entry(bad, HEARD + 70_000), entry(good, HEARD + 80_000)]), 1);
+  assert.deepEqual(s.kept(), [['statrep', '104', false]]);
+  s.records.remove(s.records.list()[0].id);
+  assert.equal(s.js8stat.catchUp([entry(bad, HEARD + 70_000), entry(good, HEARD + 80_000)]), 0);
+  assert.deepEqual(s.kept(), []);
+});
+
+test('asking for a damaged report again: AGN? for a repeat, E? for a numbered form', async () => {
+  const s = stationAt(HEARD);
+  s.hear('K5TAIL', '@SITREP  [LA] GR[EM40UP] #L1T2');
+  const { id } = s.records.list()[0];
+  const ask = (data, action = 'send') => { s.clock += 60_000; return s.js8stat.submit({ action, form: 'ask', data: { call: 'K5TAIL', recordId: id, ...data } }); };
+
+  assert.equal((await ask({}, 'preview')).text, 'K5TAIL AGN?');
+  assert.deepEqual([s.sent.length, s.records.list()[0].asked], [0, undefined], 'a preview sends nothing');
+  const { record } = await ask({});
+  assert.deepEqual([record.id, record.asked, record.askedAt], [id, 'AGN?', s.clock]);
+  await ask({ report: '304' });
+  assert.deepEqual(s.sent, ['K5TAIL AGN?', 'K5TAIL E? F!304']);
+  assert.equal(s.records.list()[0].asked, 'E? F!304');
+  assert.equal(s.records.list().length, 1, 'the question itself is not kept as a report');
+
+  await assert.rejects(ask({}, 'save'), /only be transmitted/);
+  await assert.rejects(ask({ report: '999' }), /which report/);
+  await assert.rejects(ask({ call: 'W1AW' }), /no station to ask/);
+  await assert.rejects(ask({ call: '@SITREP' }), /no station to ask/);
+
+  // The station answers us directly with the same form, now whole
+  s.hear('K5TAIL', 'W1AW F!104 100 ST[LA] GR[EM40UP] #L1T2');
+  assert.deepEqual(s.kept(), [['statrep', '104', false]]);
 });

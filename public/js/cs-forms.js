@@ -423,6 +423,9 @@ const NUMBERED_FORMS = {
   505: [openF505Form, 'F!505 Area Assessment'],
 };
 
+/** Each numbered form as [number, title]. */
+export const FORM_TITLES = Object.entries(NUMBERED_FORMS).map(([number, [, title]]) => [number, title]);
+
 /** The fields to fill a numbered form with from a record of it. */
 const formFields = r => ({ grid: r.grid, state: r.state, place: r.place, title: r.title, answers: r.answers,
   comment: r.kind === 'alert' ? unbreak(r.message).replace(/\n/g, ' ') : r.comment });

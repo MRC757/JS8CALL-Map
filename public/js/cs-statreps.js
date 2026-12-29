@@ -15,6 +15,7 @@ import {
 import { F505_SECTIONS, F505_ANSWERS } from './f505.js';
 import { answersOf } from './mcforms.js';
 import { openDraft, isDraft } from './cs-forms.js';
+import { isDamaged, damageHtml, askButtons } from './cs-ask.js';
 
 const { gridToLatLon } = globalThis.Grid;
 
@@ -22,6 +23,7 @@ const { gridToLatLon } = globalThis.Grid;
 const PIN_COLORS = { 1: '#20AA20', 2: '#FF8C00', 3: '#CC2020', 4: '#000000', 6: '#8000FF', 7: '#FF00FF' };
 
 const isIncident = r => r.kind === 'incident';
+const isForm = r => !!r.form || !!r.partial;
 /** Each condition's value; incidents fill every column with their type (6 or 7). */
 const statusOf = r => (isIncident(r) ? Array(12).fill(r.type) : [...(r.status || '444444444444')]);
 
@@ -47,7 +49,7 @@ function rowHtml(r) {
     <td>${fmtMHz(r.freq)}</td>
     <td><a href="#" class="cs-link" data-act="from">${escHtml(r.from)}</a></td>
     <td class="${isMe(r.target) ? 'cs-bold' : ''}">${escHtml(r.target || '')}</td>
-    <td class="cs-center"><a href="#" class="cs-link cs-bold" data-act="locate" title="Show on the map">${escHtml(r.srId || (r.form ? formName(r) : ''))}</a></td>
+    <td class="cs-center"><a href="#" class="cs-link cs-bold" data-act="locate" title="Show on the map">${escHtml(r.srId || (isForm(r) ? formName(r) : ''))}</a></td>
     <td class="cs-mono">${escHtml(r.grid || '')}</td>
     <td class="cs-nowrap">${escHtml(scope)}</td>
     ${st.map((v, i) => `<td class="cs-st cs-st-${escHtml(v)}" title="${STATUS_LABELS[i]}: ${STATUS_NAMES[v] || 'Unknown'}"></td>`).join('')}
@@ -86,7 +88,7 @@ function popupHtml(r) {
   return `<div class="cs-pin-card">
       <div class="cs-pin-call">${escHtml(r.from)}</div>
       <table>
-        <tr><td>${isIncident(r) ? 'Type' : r.form ? 'Form' : 'Scope'}:</td><td>${escHtml(r.form ? formName(r) : scope)}</td></tr>
+        <tr><td>${isIncident(r) ? 'Type' : isForm(r) ? 'Form' : 'Scope'}:</td><td>${escHtml(isForm(r) ? formName(r) : scope)}</td></tr>
         <tr><td>Freq:</td><td>${r.freq ? fmtMHz(r.freq) + ' MHz' : ''}</td></tr>
         <tr><td>Group:</td><td>${escHtml((r.target || '').replace(/^@/, ''))}</td></tr>
         <tr><td>Date:</td><td>${escHtml(fmtShort(r.utc))}</td></tr>
@@ -113,7 +115,8 @@ function renderPins(rows) {
   // Each station's report with the newest information, plus every incident.
   const seen = new Map();   // station → its report to show
   const shown = [];
-  for (const r of [...rows].sort((a, b) => asOf(b) - asOf(a))) {
+  // A report whose start was lost says nothing about conditions, so any other comes first.
+  for (const r of [...rows].sort((a, b) => !!a.partial - !!b.partial || asOf(b) - asOf(a))) {
     if (!r.grid) continue;
     if (isIncident(r)) { if (r.pinned || r.utc > Date.now() - 24 * 3600_000) shown.push(r); continue; }
     // Working power doesn't cancel an earlier, worse overall report.
@@ -254,7 +257,7 @@ export function openDetail(id) {
     ['Frequency', r.freq ? `${fmtMHz(r.freq)} MHz` : '—'],
     ['Grid', (r.grid || '—') + (r.gridFromStation ? ' (station\'s grid)' : '')],
     [isIncident(r) ? 'Type' : 'Scope', isIncident(r) ? INCIDENT_TYPES[r.type] + (r.pinned ? ' · pinned' : '') : (SCOPES[r.scope] || '—')],
-    r.form ? ['Form', formName(r)] : ['ID', r.srId || '—'],
+    isForm(r) ? ['Form', r.partial ? 'Not known' : formName(r)] : ['ID', r.srId || '—'],
     ...(r.prepared ? [['Prepared (UTC)', fmtShort(asOf(r))]] : []),
     ...(r.state || r.place ? [['Area', [r.place, r.state].filter(Boolean).join(', ')]] : []),
     ['Source', srcTip],
@@ -262,10 +265,11 @@ export function openDetail(id) {
   const blocker = transmitBlocker();
   const dlg = openDialog({
     title: `${isIncident(r) ? `Incident (${INCIDENT_TYPES[r.type]})` : 'Status Report'} — ${r.from}`,
-    width: 640,
+    width: isDamaged(r) ? 730 : 640,   // room for two more buttons
     body: `
       <div class="cs-info">${info.map(([k, v]) => `<div><span>${k}</span><b>${escHtml(v)}</b></div>`).join('')}</div>
-      ${isIncident(r) ? '' : `<div class="cs-tiles">${tiles}</div>`}
+      ${damageHtml(r)}
+      ${r.partial || isIncident(r) ? '' : `<div class="cs-tiles">${tiles}</div>`}
       ${r.form && r.form !== '104' ? answersHtml(r) : ''}
       <div class="cs-remarks-box">${lines(r.remarks).filter(Boolean).map(escHtml).join('<br>') || '<i>No remarks</i>'}</div>
       ${deliveryHtml(r)}`,
@@ -283,6 +287,7 @@ export function openDetail(id) {
         action: async () => { if (!await confirmAndResend(r)) return false; } }] : []),
       ...(isDraft(r) ? [{ label: 'Edit / Send', color: 'blue', id: 'edit', title: 'Reopen this saved draft to change or transmit it',
         action: () => { openDraft(r); } }] : []),
+      ...askButtons(r),
       ...(canAcknowledge(r) ? [{ label: 'Acknowledge', color: 'blue', disabled: !!blocker, id: 'ack',
         title: blocker || (r.srId ? 'Send an RRSR acknowledgement' : `Send ${r.from} ACK F!${r.form}`),
         action: async () => { if (!await confirmAndAcknowledge(r)) return false; } }] : []),

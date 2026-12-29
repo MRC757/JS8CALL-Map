@@ -52,8 +52,8 @@ export const fmtMHz  = hz => (hz ? (hz / 1e6).toFixed(3) : '');
 export const fmtSnr  = snr => (Number.isFinite(snr) ? (snr > 0 ? '+' : snr < 0 ? '-' : '+') + pad(Math.abs(snr)) : '');
 /** When a report's information dates from: F! forms say when they were prepared, and may be repeated for days. */
 export const asOf = r => (r.prepared && r.prepared < r.utc ? r.prepared : r.utc);
-/** "F!104", "StatRep" or "Incident". */
-export const formName = r => (r.form ? `F!${r.form}` : r.kind === 'incident' ? 'Incident' : 'StatRep');
+/** "F!104", "StatRep" or "Incident"; "F!?" for a form whose start was lost on the air. */
+export const formName = r => (r.partial ? 'F!?' : r.form ? `F!${r.form}` : r.kind === 'incident' ? 'Incident' : 'StatRep');
 /** Stored text uses "||" for line breaks. */
 export const lines   = t => String(t || '').split('||').map(s => s.trim());
 
@@ -159,17 +159,14 @@ export function passesFilter(rec, now = Date.now()) {
 export const recordsOf = (...kinds) =>
   [...cs.records.values()].filter(r => kinds.includes(r.kind) && passesFilter(r)).sort((a, b) => b.utc - a.utc);
 
-// How an F! form ends, e.g. "GR[EM40UP] #L2BO": still there when its start was lost on the air.
-const FORM_END = /\[[^\]]*\].*#[A-L][A-Z0-4][A-X][A-Z0-3]$/i;
-
 /**
  * Was this record transmitted in a JS8Stat format? Plain group chat is also
- * kept as a 'message' record, but has neither an ID nor (part of) an F! form.
+ * kept as a 'message' record, but has neither an ID nor an F! form code.
  */
 export function isFormatted(rec) {
   if (rec.source === 'saved') return false;   // never went on the air
   if (rec.request) return false;   // asking for a form isn't sending one
-  return rec.kind !== 'message' || !!rec.msgId || /\bF!\d{3}\b/i.test(rec.text || '') || FORM_END.test(rec.text || '');
+  return rec.kind !== 'message' || !!rec.msgId || /\bF!\d{3}\b/i.test(rec.text || '');
 }
 
 let senders = null;   // base callsigns with a formatted record; null = rebuild
@@ -367,11 +364,11 @@ export function confirmDialog({ title, html, yes = 'OK', yesColor = 'blue', no =
  * Ask the operator before anything is transmitted: shows the exact text
  * JS8CALL will send, then sends it only on "Transmit".
  */
-export async function confirmAndSend(form, data) {
+export async function confirmAndSend(form, data, note = '') {
   const blocker = transmitBlocker();
   if (blocker) throw new Error(blocker);
   const { text, airtime } = await request({ type: 'CS_SUBMIT', action: 'preview', form, data });
-  if (!await confirmTransmit({ text, airtime, title: 'Transmit?' })) return null;
+  if (!await confirmTransmit({ text, airtime, title: 'Transmit?', note })) return null;
   const res = await request({ type: 'CS_SUBMIT', action: 'send', form, data });
   toast('Transmitted — JS8CALL is sending it now');
   return res;

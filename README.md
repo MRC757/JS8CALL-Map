@@ -373,6 +373,10 @@ dividers to resize the panels.
   the sender rates it; its colour comes from the time frame (red now, orange within days,
   yellow otherwise), and a triangle marks its grid if it gives one. A form too
   garbled to decode stays in the Messages table as text.
+- **Forms whose start was lost on the air** (`[LA] GR[EM40UP] #L2BO`) are recognised by the
+  date code at their end and shown as `F!?`, with a black (unknown) pin at the grid they give
+  or the station's own. Their conditions stay grey, as the form number and answers are
+  missing. You can ask the station for it again (see *Damaged reports* below).
 - **Status board** (**View → Status Board**) — one line per reporting station, worst first,
   with its problems and how old the information is. Each condition comes from the
   station's newest report that gives a value for it. Choose the period and group, show
@@ -385,8 +389,7 @@ dividers to resize the panels.
   the power condition, unless the station's last overall report was worse.
   A station heard without a grid square takes the grid from its own report.
 - **Magenta ring** — marks every station that has sent a JS8Stat-formatted message: a status
-  report, incident, alert, message with an ID, or an `F!` form such as `F!104`, even one
-  whose start was lost on the air. The ring stays for as long as the record is kept (7 days
+  report, incident, alert, message with an ID, or an `F!` form such as `F!104`. The ring stays for as long as the record is kept (7 days
   by default, or until you delete it). When the station hasn't been heard for a while and
   its own pin is gone, the ring is drawn round its report instead. Plain JS8CALL traffic,
   including ordinary group chat, gets no ring. The ring sits outside the blue "hears you"
@@ -462,6 +465,20 @@ yourself.
   `F!305`. An `F!` form is acknowledged by its number (`ACK F!104`), which counts for the
   latest one you sent, or by JS8CALL's **ACK** if it was sent as MSG; it is marked waiting or
   overdue only when sent as MSG to a callsign. The record's window also lists the stations that reported hearing you in the last 30 minutes.
+- **Damaged reports.** When part of a report or message was lost on the air, its window says so
+  and offers two ways to ask for it again. As with everything sent, you see the exact text and
+  confirm it first; nothing is asked by itself.
+  - **Ask to Repeat** sends `K1ABC AGN?`. The station's JS8CALL answers by sending its last
+    message again, if its automatic replies (**AUTO**) are on. Heartbeats and automatic replies
+    count as its last message too, so the button is off once the station has been heard sending
+    anything else, or after an hour.
+  - **Ask for Report** (`F!` forms only) sends `K1ABC E? F!104`. JS8Spotter answers with that
+    report if the station has one ready and lets you ask; otherwise its operator may see the
+    request. If the form's number was lost, you choose which report to ask for.
+
+  A report that then arrives whole replaces the damaged copy. A message whose callsign was lost
+  (**UNKNOWN**) can't be asked for. Damage is told by the mark JS8CALL puts where it missed
+  something (`…` or `*`), or by a form that is cut short.
 - **Pieced-together messages.** JS8CALL sometimes doesn't report a group message whole, for
   example when another station is a few Hz away; JS8Stat then puts it together from its
   parts. If the first part, which carries the callsign, was missed but the rest of a group

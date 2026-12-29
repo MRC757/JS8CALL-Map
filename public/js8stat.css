@@ -344,10 +344,13 @@ td.cs-dlv { text-align: center; font-weight: 700; padding: 3px 4px; min-width: 3
 td.cs-dlv-acked   { color: #157a15; }
 td.cs-dlv-waiting { color: #555; }
 td.cs-dlv-overdue { background: #CC2020; color: #fff; }
-.cs-dlv-advice {
+.cs-dlv-advice, .cs-partial {
   background: #fff3cd; color: #664d03; border: 1px solid #ffe69c; border-radius: 4px;
   padding: 6px 10px; margin: 6px 0;
 }
+.cs-partial p { margin: 0; }
+.cs-partial p + p { margin-top: 4px; }
+#cs-alert .cs-partial { margin: 0 14px 8px; font-size: 13px; }
 
 /* ── Airtime ────────────────────────────────────────────────────────────────── */
 .cs-airtime { font-size: 13px; color: #1a3d7c; font-weight: 700; margin-top: 4px; }

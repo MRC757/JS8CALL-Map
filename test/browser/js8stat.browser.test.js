@@ -11,6 +11,7 @@ const os        = require('os');
 const path      = require('path');
 const { spawn } = require('child_process');
 
+const { encodeDatecode }                  = require('../../lib/js8stat/protocol');
 const { startFakeJS8, freePort }          = require('../helpers/fake-js8');
 const { findBrowser, launchPage, sleep }  = require('../helpers/browser');
 
@@ -128,11 +129,18 @@ test('JS8Stat view in a real browser', {
     await station('K5TAIL', 'EM40');
     await station('K5CHAT', 'EM52');
     await record(9101, 'K5LATE', { ...form, grid: 'EM23GQ' });
-    await record(9102, 'K5TAIL', { kind: 'message', msgId: '', text: '[LA] GR[EM40UP] #L2BO' });   // its start was lost
+    await record(9102, 'K5TAIL', { ...form, form: '', partial: true, status: '4'.repeat(12), grid: 'EM40UP', remarks: 'Start of the form not received. Rest: [LA]' });
     await record(9103, 'K5CHAT', { kind: 'message', msgId: '', text: 'NEED WATER AND FUEL #HELP' });
     assert.equal(await ev(ringed('K5LATE')), true);
     assert.equal(await ev(ringed('K5TAIL')), true);
     assert.equal(await ev(ringed('K5CHAT')), false);
+    await page.waitFor(`[...document.querySelectorAll('#cs-statrep-table tbody tr')].some(r => r.children[3].textContent === 'K5TAIL' && r.children[5].textContent === 'F!?')`);
+    assert.equal(await ev(`[...document.querySelectorAll('#cs-statrep-table tbody tr')].find(r => r.children[3].textContent === 'K5TAIL').querySelectorAll('.cs-st-4').length`), 12, 'every condition is unknown');
+    await ev(`[...document.querySelectorAll('#cs-statrep-table tbody tr')].find(r => r.children[3].textContent === 'K5TAIL').lastElementChild.click()`);
+    assert.match(await page.waitFor(`document.querySelector('.cs-dialog .cs-partial')?.textContent`), /start of this form was lost/);
+    assert.equal(await ev(`!!document.querySelector('.cs-dialog .cs-btn[data-id="ack"]')`), false, 'there is nothing to acknowledge by');
+    if (process.env.SCREENSHOT_DIR) await page.screenshot(path.join(process.env.SCREENSHOT_DIR, 'partial.png'));
+    await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
     await sleep(100);
     assert.equal(await ev(rings), 0, 'stations on the map have the ring on their own pin');
 
@@ -665,6 +673,78 @@ test('JS8Stat view in a real browser', {
     assert.equal(await ev(`document.querySelectorAll('.evil').length`), 0);
     assert.equal(await ev(`typeof window.pwned`), 'undefined');
     await ev(`document.querySelector('#cs-alert [data-act="close"]')?.click()`);
+  });
+
+  await t.test('a damaged report or message can be asked for again', async () => {
+    const button  = id => `document.querySelector('.cs-dialog .cs-btn[data-id="${id}"]')`;
+    const topDlg  = `[...document.querySelectorAll('.cs-dialog')].pop()`;
+    const confirm = `${topDlg}?.querySelector('.cs-confirm-text')?.textContent`;
+    const find    = (table, call) => `[...document.querySelectorAll('#cs-${table}-table tbody tr')].find(r => r.children[3]?.textContent === '${call}')`;
+    const open    = async (table, call) => { await page.waitFor(`!!${find(table, call)}`); await ev(`${find(table, call)}.lastElementChild.click()`); await page.waitFor(`document.querySelector('.cs-dialog')`); };
+    const escape  = async () => { await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`); await sleep(50); };
+    const shot    = name => process.env.SCREENSHOT_DIR && page.screenshot(path.join(process.env.SCREENSHOT_DIR, name));
+    const code    = `#${encodeDatecode(at)}`, answers = '3'.repeat(32);
+
+    directed('K5TAIL', '@SITREP', `@SITREP  [LA] GR[EM40UP] ${code} *`);
+    directed('K5CUT',  '@SITREP', `@SITREP  F!505 33333333333333*33323333 ST[FL] GR[EL99HC] ${code} *`);
+    directed('K5GAP',  '@SITREP', '@SITREP ,EM73TU,1,M55,111111111112,ROAD <IMG CLASS=EVIL> CL*D,{&%} *');
+    directed('K5FINE', '@SITREP', '@SITREP GOOD MORNING ALL STATIONS *');
+
+    // Its form number was lost, so the operator chooses; the exact text is shown before anything is sent
+    await open('statrep', 'K5TAIL');
+    assert.equal(await ev(`${button('again')}.disabled`), false, 'nothing else was heard from it since');
+    await shot('ask.png');
+    await ev(`${button('report')}.click()`);
+    await page.waitFor(`${topDlg}.querySelector('select[name="report"]')`);
+    assert.equal(await ev(`${topDlg}.querySelector('select').value`), '104');
+    await shot('ask-report.png');
+    await ev(`${topDlg}.querySelector('select').value = '304'`);
+    await ev(`${topDlg}.querySelector('[data-id="next"]').click()`);
+    await page.waitFor(`${confirm} === 'K5TAIL E? F!304'`);
+    for (let i = 0; i < 3; i++) await escape();
+    assert.equal(await ev(`document.querySelectorAll('.cs-dialog').length`), 0);
+
+    // Once the station has sent anything else, JS8CALL would repeat that instead
+    directed('K5TAIL', '@HB', '@HB HEARTBEAT EM40 *', { UTC: Date.now() });
+    await page.waitFor(`js8map.stationData.get('K5TAIL').messages.some(m => m.text.includes('HEARTBEAT'))`);
+    await open('statrep', 'K5TAIL');
+    assert.deepEqual(await ev(`[${button('again')}.disabled, ${button('report')}.disabled]`), [true, false]);
+    assert.match(await ev(`document.querySelector('.cs-partial').textContent`), /K5TAIL has sent something else since/);
+    await escape();
+
+    // An ordinary report with a gap has no number to ask for; one that is whole offers neither
+    await open('statrep', 'K5GAP');
+    assert.deepEqual(await ev(`[!!${button('again')}, !!${button('report')}, document.querySelectorAll('.EVIL, .evil').length]`), [true, false, 0]);
+    assert.match(await ev(`document.querySelector('.cs-partial').textContent`), /As received: .*<IMG CLASS=EVIL> CL\*D/);
+    await shot('ask-gap.png');
+    await escape();
+    await open('message', 'K5FINE');
+    assert.deepEqual(await ev(`[!!${button('again')}, !!${button('report')}, !!document.querySelector('.cs-partial')]`), [false, false, false]);
+    await escape();
+
+    // Asked for by the number that did arrive, or as a repeat, which is sent and noted on the message
+    await open('message', 'K5CUT');
+    await ev(`${button('report')}.click()`);
+    await page.waitFor(`${confirm} === 'K5CUT E? F!505'`);
+    await escape();
+    await ev(`${button('again')}.click()`);
+    await page.waitFor(`${confirm} === 'K5CUT AGN?'`);
+    await shot('ask-repeat.png');
+    await sleep(5200);   // the gap since the last transmission
+    const sent = () => js8.sent.filter(q => q.type === 'TX.SEND_MESSAGE');
+    const before = sent().length;
+    await ev(`${topDlg}.querySelector('[data-id="yes"]').click()`);
+    for (let i = 0; i < 50 && sent().length === before; i++) await sleep(100);
+    assert.deepEqual(sent().slice(before).map(q => q.value), ['K5CUT AGN?']);
+    await page.waitFor(`document.querySelectorAll('.cs-dialog').length === 0`);
+    await open('message', 'K5CUT');
+    assert.match(await ev(`document.querySelector('.cs-partial').textContent`), /You asked for a repeat at/);
+    await shot('ask-message.png');
+    await escape();
+
+    // The repeat arrives whole and takes the damaged one's place
+    directed('K5CUT', '@SITREP', `@SITREP  F!505 ${answers} ST[FL] GR[EL99HC] ${code} *`);
+    await page.waitFor(`!!${find('statrep', 'K5CUT')} && !${find('message', 'K5CUT')}`);
   });
 
   await t.test('the app says plainly that JS8Stat is not CommStat', async () => {

@@ -5,6 +5,7 @@ import { map } from './map.js';
 import { escHtml } from './util.js';
 import { answersOf } from './mcforms.js';
 import { openDraft, isDraft } from './cs-forms.js';
+import { damageHtml, askButtons } from './cs-ask.js';
 import { settings, on, recordsOf, ALERT_COLORS, asOf, fmtFull, lines, confirmDialog, request, playSound, toast,
   transmitBlocker, canAcknowledge, confirmAndAcknowledge } from './js8stat.js';
 
@@ -59,6 +60,7 @@ function render() {
     <div class="cs-alert-title">${escHtml(r.title || 'No description')}</div>
     <div class="cs-alert-message">${lines(r.message).map(escHtml).join('<br>')}</div>
     ${r.form ? formHtml(r) : ''}
+    ${damageHtml(r)}
     <div class="cs-alert-meta">${escHtml(r.from)} → ${escHtml(r.target || 'all')} · ${escHtml(fmtFull(r.utc))} UTC${r.acks?.length ? ` · ACK ${escHtml(r.acks.join(', '))}` : ''}${r.prepared ? ` · prepared ${escHtml(fmtFull(asOf(r)))}` : ''}</div>
     <div class="cs-alert-nav">
       <button type="button" class="cs-glass" data-act="prev" ${index >= list.length - 1 ? 'disabled' : ''} aria-label="Older alert">&#9664; Older</button>
@@ -66,6 +68,7 @@ function render() {
       <span class="cs-spacer"></span>
       ${r.grid ? '<button type="button" class="cs-glass" data-act="map">Show on Map</button>' : ''}
       ${isDraft(r) ? '<button type="button" class="cs-glass" data-act="edit" title="Reopen this saved draft to change or transmit it">Edit / Send</button>' : ''}
+      ${askButtons(r).map(b => `<button type="button" class="cs-glass" data-act="${b.id}" ${b.disabled ? 'disabled' : ''} title="${escHtml(b.title)}">${b.label}</button>`).join('')}
       ${r.form && canAcknowledge(r) ? `<button type="button" class="cs-glass" data-act="ack" title="Send ${escHtml(r.from)} ACK F!${escHtml(r.form)}">Acknowledge</button>` : ''}
       <button type="button" class="cs-glass cs-glass-red" data-act="delete">Delete</button>
       <button type="button" class="cs-glass" data-act="close">Close</button>
@@ -96,6 +99,8 @@ export function initAlerts() {
       else await confirmAndAcknowledge(list[index]).catch(err => toast(err.message, 'warn'));
       return;
     }
+    const ask = askButtons(list[index]).find(b => b.id === act);
+    if (ask) { await ask.action().catch(err => toast(err.message, 'warn')); return; }
     if (act === 'edit') { openDraft(list[index]); return; }
     if (act === 'delete') {
       const r = list[index];

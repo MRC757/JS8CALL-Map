@@ -8,6 +8,7 @@ import {
   openDialog, confirmDialog, confirmAndResend, request, playSound, transmitBlocker, deliveryCell, deliveryState,
 } from './js8stat.js';
 import { deliveryHtml, gridOfSender, locateStation } from './cs-statreps.js';
+import { isDamaged, damageHtml, askButtons } from './cs-ask.js';
 import { openMessageForm, openDraft, isDraft, openMine, canOpenForm } from './cs-forms.js';
 
 // ─── Messages table ───────────────────────────────────────────────────────────
@@ -65,7 +66,7 @@ function openMessage(id) {
   const replyTo = r.target && r.target.startsWith('@') ? r.target : r.from;
   openDialog({
     title: `Message — ${r.from}`,
-    width: 560,
+    width: isDamaged(r) ? 730 : 560,   // room for two more buttons
     body: `
       <div class="cs-info">
         <div><span>From</span><b>${escHtml(r.from)}</b></div>
@@ -76,6 +77,7 @@ function openMessage(id) {
         <div><span>Source</span><b>${escHtml(srcTip)}${r.rfi === 1 ? ' · request for information' : r.rfi === 2 ? ' · reply' : ''}</b></div>
       </div>
       <div class="cs-remarks-box">${lines(r.text).map(escHtml).join('<br>')}</div>
+      ${damageHtml(r)}
       ${r.request && !isMe(r.from) ? `<div class="cs-hint">${escHtml(r.from)} asks for your F!${escHtml(r.request)} report. Nothing is sent unless you send it.</div>` : ''}
       ${r.source === 'sent' ? deliveryHtml(r) + (r.ackExpected || r.acks?.length ? ''
         : '<div class="cs-hint">Stations in the group may acknowledge this, but are not required to.</div>') : ''}`,
@@ -92,6 +94,7 @@ function openMessage(id) {
       ...(r.source === 'sent' && r.wire ? [{ label: 'Resend', color: 'cyan', id: 'resend', disabled: !!transmitBlocker(),
         title: transmitBlocker() || 'Send the same message again (same ID)',
         action: async () => { if (!await confirmAndResend(r)) return false; } }] : []),
+      ...askButtons(r),
       isDraft(r)
         ? { label: 'Edit / Send', color: 'blue', id: 'edit', title: 'Reopen this saved draft to change or transmit it',
             action: () => { openDraft(r); } }
